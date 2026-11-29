@@ -1,0 +1,118 @@
+; QGIS Command Line — aliases (in the spirit of acad.pgp)
+;
+; Format:   ALIAS   command-id        (a comma instead of spaces works too)
+; Lines starting with ; or # are comments. Aliases are case-insensitive.
+; Several aliases may point to the same command.
+;
+; Command ids:
+;   mAction…              QGIS action (object name of a menu/toolbar action)
+;   provider:algorithm    Processing algorithm, e.g. native:buffer
+;   options:<page>        Options dialog page, e.g. options:mOptionsPageDigitizing
+;   project:<page>        Project properties page, e.g. project:mProjOptsCRS
+;   page:<title>          any settings page found by the QGIS search (as shown in the list)
+;   cli:<name>            command line meta commands (cli:aliases, cli:help, cli:cls)
+;
+; Edit this file or use the ALIASES command. F2 in the suggestion list assigns an alias.
+
+; --- view / navigation --------------------------------------------------
+P       mActionPan
+ZI      mActionZoomIn
+ZO      mActionZoomOut
+ZE      mActionZoomFullExtent
+ZL      mActionZoomToLayers
+ZS      mActionZoomToSelected
+ZP      mActionZoomLast
+ZN      mActionZoomNext
+PS      mActionPanToSelected
+RE      mActionDraw
+FS      mActionToggleFullScreen
+
+; --- inquiry --------------------------------------------------------------
+ID      mActionIdentify
+DI      mActionMeasure
+AA      mActionMeasureArea
+ANG     mActionMeasureAngle
+TIP     mActionMapTips
+
+; --- selection ------------------------------------------------------------
+SEL     mActionSelectFeatures
+SP      mActionSelectPolygon
+SF      mActionSelectFreehand
+SR      mActionSelectRadius
+SE      mActionSelectByExpression
+SA      mActionSelectAll
+DS      mActionDeselectAll
+
+; --- editing --------------------------------------------------------------
+ED      mActionToggleEditing
+SV      mActionSaveLayerEdits
+L       mActionAddFeature
+PL      mActionAddFeature
+M       mActionMoveFeature
+CP      mActionMoveFeatureCopy
+RO      mActionRotateFeature
+SC      mActionScaleFeature
+O       mActionOffsetCurve
+TR      mActionTrimExtendFeature
+SPL     mActionSplitFeatures
+J       mActionMergeFeatures
+V       mActionVertexTool
+RS      mActionReshapeFeatures
+SIMP    mActionSimplifyFeature
+RING    mActionAddRing
+E       mActionDeleteSelected
+DEL     mActionDeleteSelected
+U       mActionUndo
+REDO    mActionRedo
+CC      mActionCopyFeatures
+PA      mActionPasteFeatures
+X       mActionCutFeatures
+
+; --- data / layers --------------------------------------------------------
+AT      mActionOpenTable
+FC      mActionOpenFieldCalc
+LP      mActionLayerProperties
+DSM     mActionDataSourceManager
+NL      mActionNewGeoPackageLayer
+DUP     mActionDuplicateLayer
+LBL     mActionLabeling
+
+; --- project / application -----------------------------------------------
+NEW     mActionNewProject
+OPEN    mActionOpenProject
+QS      mActionSaveProject
+PP      project:mProjOptsGeneral
+PCRS    project:mProjOptsCRS
+OP      mActionOptions
+OPD     options:mOptionsPageDigitizing
+OPM     options:mOptionsPageMapTools
+OPC     options:mOptionsPageCRS
+STY     mActionStyleManager
+LAY     mActionNewPrintLayout
+LM      mActionShowLayoutManager
+PLUG    mActionShowPluginManager
+KEYS    mActionKeyboardShortcuts
+PY      mActionShowPythonDialog
+BM      mActionShowBookmarks
+NBM     mActionNewBookmark
+
+; --- processing -----------------------------------------------------------
+TB      toolboxAction
+MOD     modelerAction
+BUF     native:buffer
+CLIP    native:clip
+DIS     native:dissolve
+INT     native:intersection
+UNI     native:union
+DIFF    native:difference
+CEN     native:centroids
+FIX     native:fixgeometries
+REP     native:reprojectlayer
+MRG     native:mergevectorlayers
+EXP     native:explodelines
+VOR     native:voronoipolygons
+
+; --- command line itself ------------------------------------------------
+ALIASES cli:aliases
+HELP    cli:help
+CLS     cli:cls

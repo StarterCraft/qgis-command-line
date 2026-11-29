@@ -1,0 +1,19 @@
+[general]
+name=Command Line
+qgisMinimumVersion=3.40
+qgisMaximumVersion=4.99
+description=CAD-style command line panel: run any QGIS command, Processing algorithm or settings page by alias or by name.
+version=0.1.0-alpha
+author=Vladislav Golubev
+email=
+about=An experimental re-think of the QGIS search bar as a CAD-style command line. The search bar leaves the status bar and becomes a dockable, code-styled panel. Type an alias (BUF, ZE, L, M…) or part of a command's name; aliases are user-editable (acad.pgp-like text file). The panel shows the command currently running (active map tool or modal dialog). Press / on the map to start typing a command; Ctrl+K focuses the line from anywhere; ?text searches the QGIS locator (layers, features, bookmarks…).
+tracker=
+repository=
+homepage=
+tags=command line,cad,alias,locator,search,keyboard,shortcuts
+category=Plugins
+icon=icon.svg
+experimental=True
+deprecated=False
+server=False
+hasProcessingProvider=no
