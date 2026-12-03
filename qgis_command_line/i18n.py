@@ -51,36 +51,46 @@ _RU = {
     "no results": "ничего не найдено",
     "Dialog": "Диалог",
     "Opened: {0}": "Открыто: {0}",
-    "Type a command or alias. / on the map focuses this line. ? searches QGIS. F1 help.":
-        "Введите команду или псевдоним. / на карте — фокус сюда. ? — поиск QGIS. F1 — справка.",
+    "Type a command or alias. / or \\ focuses this line. ? searches QGIS. F1 help.":
+        "Введите команду или псевдоним. / или \\ — фокус сюда. ? — поиск QGIS. F1 — справка.",
+    "Settings…": "Настройки…",
+    "Command Line Settings": "Настройки командной строки",
+    "Keys that focus the command line": "Клавиши перехода в командную строку",
+    "Panel (classic)": "Панель (классическая)",
+    "Over the map (light)": "Поверх карты (лёгкая)",
+    "Display": "Отображение",
+    "Show notifications in the command line": "Показывать уведомления в командной строке",
+    "Show status bar messages in the command line": "Показывать сообщения статус-бара в командной строке",
     "HELP_TEXT": (
         "Командная строка QGIS (альфа)\n"
-        "  /            на карте — перейти в строку (Ctrl+K — отовсюду)\n"
+        "  / \\ Ctrl+K   перейти в строку отовсюду (клавиши — в настройках)\n"
         "  Enter        выполнить: точный псевдоним или выбранную подсказку\n"
-        "  Пробел       выполнить, если введён точный псевдоним\n"
+        "  Пробел       выполнить точный псевдоним или выбранную стрелками подсказку\n"
         "  Enter/Пробел на пустой строке — повторить последнюю команду\n"
         "  ↑ ↓          подсказки / история ввода\n"
         "  Tab          подставить псевдоним выбранной подсказки\n"
         "  F2           назначить псевдоним выбранной подсказке\n"
         "  Esc          закрыть подсказки → очистить → прервать текущую команду\n"
         "  ?текст       поиск по локатору QGIS (слои, объекты, закладки, ?go, ?= …)\n"
-        "  ALIASES      редактор псевдонимов, HELP — эта справка, CLS — очистить"
+        "  ALIASES      редактор псевдонимов, HELP — эта справка, CLS — очистить\n"
+        "  Цвет названия: действие QGIS · алгоритм · страница настроек · команда строки · поиск QGIS"
     ),
 }
 
 _EN = {
     "HELP_TEXT": (
         "QGIS Command Line (alpha)\n"
-        "  /            on the map — focus this line (Ctrl+K from anywhere)\n"
+        "  / \\ Ctrl+K   focus this line from anywhere (keys in Settings)\n"
         "  Enter        run: exact alias or the highlighted suggestion\n"
-        "  Space        run if the input is an exact alias\n"
+        "  Space        run an exact alias or the suggestion chosen with the arrows\n"
         "  Enter/Space on empty input — repeat the last command\n"
         "  Up Down      suggestions / input history\n"
         "  Tab          complete the alias of the highlighted suggestion\n"
         "  F2           assign an alias to the highlighted suggestion\n"
         "  Esc          close suggestions → clear → cancel current command\n"
         "  ?text        search the QGIS locator (layers, features, bookmarks, ?go, ?= …)\n"
-        "  ALIASES      alias editor, HELP — this text, CLS — clear the log"
+        "  ALIASES      alias editor, HELP — this text, CLS — clear the log\n"
+        "  Title colour: QGIS action · algorithm · settings page · command line · QGIS search"
     ),
 }
 
@@ -97,6 +107,10 @@ def _language():
             loc = QLocale.system().name()
         _lang = "ru" if str(loc).lower().startswith("ru") else "en"
     return _lang
+
+
+def is_russian():
+    return _language() == "ru"
 
 
 def tr(text, *args):

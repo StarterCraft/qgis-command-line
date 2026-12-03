@@ -9,6 +9,8 @@ from .commands import KIND_ALG, KIND_LOCATOR, KIND_META, KIND_PAGE
 
 ROLE_ITEM = Qt.ItemDataRole.UserRole + 1
 
+KIND_COLOR = {KIND_ALG: "method", KIND_PAGE: "string", KIND_META: "class", KIND_LOCATOR: "number"}
+
 
 class Suggestion:
     __slots__ = ("command", "aliases", "score", "header")
@@ -91,10 +93,7 @@ class SuggestionDelegate(QStyledItemDelegate):
             return
 
         c = it.command
-        fg = t.c["sel_fg"] if selected else t.c["fg"]
         dim = t.c["comment"]
-        if not c.is_enabled():
-            fg = dim
 
         def col(key):
             """Syntax colour, or the selection foreground on a selected row."""
@@ -104,11 +103,15 @@ class SuggestionDelegate(QStyledItemDelegate):
             q.setAlphaF(0.75)
             return q
 
-        # [tag] column, code-like: cmd / alg / set / cli / loc
-        tag_col = col({KIND_ALG: "method", KIND_PAGE: "number", KIND_META: "keyword",
-                       KIND_LOCATOR: "string"}.get(c.kind, "margin_fg"))
-        text(x, cw * 3, c.kind, tag_col)
-        x += cw * 4
+        # The kind of command is told by the colour of its title (no text tag):
+        # QGIS action = default, algorithm = method, settings page = string,
+        # command line = class, QGIS search result = number.
+        if selected:
+            fg = t.c["sel_fg"]
+        elif not c.is_enabled():
+            fg = dim
+        else:
+            fg = t.c[KIND_COLOR.get(c.kind, "fg")]
 
         # icon
         if c.icon is not None and not c.icon.isNull():
@@ -116,8 +119,8 @@ class SuggestionDelegate(QStyledItemDelegate):
             c.icon.paint(painter, QRect(x, r.top() + (r.height() - sz) // 2, sz, sz))
         x += 20
 
-        # alias column
-        alias = ",".join(it.aliases[:2])
+        # alias column: the single most relevant alias (ordered by the registry)
+        alias = it.aliases[0] if it.aliases else ""
         text(x, cw * self.ALIAS_CHARS, alias, t.c["sel_fg"] if selected else t.c["keyword"])
         x += cw * (self.ALIAS_CHARS + 1)
 

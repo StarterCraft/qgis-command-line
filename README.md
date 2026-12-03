@@ -11,12 +11,19 @@ or by **name**. The panel always shows **what is running right now**.
 │ » BUF     Buffer    native:buffer                                          │
 │ *Cancelled*  Zoom In                                                       │
 ├────────────────────────────────────────────────────────────────────────────┤
-│ cmd   ZE      Zoom Full        View ▸ Zoom               mActionZoomFullExt…│  ← suggestions
-│ alg           Buffer           Processing ▸ Vector geo…  native:buffer      │
+│ ZE      Zoom Full        View ▸ Zoom               mActionZoomFullExtent   │  ← suggestions
+│ BUF     Buffer           Processing ▸ Vector geo…  native:buffer           │    (colour = kind)
 ├────────────────────────────────────────────────────────────────────────────┤
-│ [Add Feature]  Command: ze▌                                                │
+│ [Add Feature]  Command: ze▌                          Rendering map…        │  ← status text
 └────────────────────────────────────────────────────────────────────────────┘
 ```
+
+Two display modes (*Plugins ▸ Command Line ▸ Settings…*):
+
+- **Panel (classic):** a regular dock widget.
+- **Over the map (light):** the line floats at the bottom of the map canvas. Only the input row
+  has a solid fill. The last few history lines sit on a semi-transparent gradient that fades
+  into the map, and they let mouse clicks through to the canvas.
 
 Target: QGIS 4.x (Qt6). Written to also run on QGIS 3.40+ (Qt5), which has not been tested.
 Developed and smoke-tested against QGIS 4.2.3.
@@ -34,10 +41,9 @@ Then enable **Command Line** in *Plugins ▸ Manage and Install Plugins ▸ Inst
 
 | Key | Action |
 |---|---|
-| `/` on the map | focus the command line (works on the RU layout too: same physical key) |
-| `Ctrl+K` | focus the command line from anywhere (taken over from the old locator; rebindable) |
+| `/` `\` `Ctrl+K` | focus the command line from anywhere in the main window. The keys are configurable in Settings; you can set several |
 | `Enter` | run the exact alias, or the highlighted suggestion |
-| `Space` | run when the input is an exact alias (`ZE␣`), like in CAD |
+| `Space` | run an exact alias (`ZE␣`), like in CAD, or the suggestion picked with `↑` `↓` |
 | `Enter` / `Space` on empty input | repeat the last command |
 | `↑` `↓` `PgUp` `PgDn` | move through suggestions; `↑` on empty input shows recent commands |
 | `Tab` | complete the highlighted suggestion's alias |
@@ -50,6 +56,21 @@ Meta commands: `ALIASES` (alias editor), `HELP`, `CLS`. Everything else is in
 *Plugins ▸ Command Line*.
 
 Typing in the wrong keyboard layout is forgiven: `ИГА` is understood as `BUF`.
+
+When a command has several aliases, the list shows the one that best matches what you typed. A
+Cyrillic query shows the Russian alias (`ВИД`), and a Latin query, or Cyrillic typed in the wrong
+layout (`МШУЦ`), shows the Latin one (`VIEW`). The tooltip lists all aliases.
+
+Title colours follow the code editor scheme. Default text means a QGIS action, method colour an
+algorithm, string colour a settings page, class colour a command-line command, and number
+colour a QGIS search result.
+
+**Notifications and status.** Plain message-bar notifications ("Algorithm finished", warnings…)
+go into the command-line log with a glyph (`i ✔ ⚠ ✖`) and no longer pop up over the map. Items
+that carry their own widgets (progress bars, buttons) stay in the message bar. Status-bar texts
+("Rendering map…", "Running algorithm…") appear at the right of the input row. Coordinates,
+scale, rotation, CRS and the progress bar stay in the status bar. Identical consecutive log lines
+are grouped as `line  ×N`. Every interception can be switched off in Settings.
 
 ## Aliases
 
@@ -104,14 +125,27 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
 7. **Suggestions overlay instead of a popup window.** The list is a child of the main window
    with `NoFocus`, so it never steals keyboard focus and avoids popup/grab issues.
 8. **Status bar.** The `QgsLocatorWidget` is hidden and its `Ctrl+K` shortcut is disabled while
-   the plugin is active, and both are restored on unload. You can switch this off in the plugin menu.
+   the plugin is active, and both are restored on unload. The widget is re-hidden if QGIS shows it
+   again. You can switch this off in Settings.
+   *Gotcha:* in the real app, sip cannot resolve the widget's class, so
+   `findChildren(QgsLocatorWidget)` returns nothing. It shows up as a plain `QWidget` named
+   `LocatorWidget`. The plugin finds it by `metaObject().className()` and uses `sip.cast` on it.
+   `QgsMessageBar.widgetAdded` has the same problem: it delivers a plain `QWidget`, so the typed
+   item is found by pointer in `bar.items()`.
 9. **Locator safety.** `?` runs a private `QgsLocator` filled with *clones* of the app's filters.
    It never blocks on cancel, because a Python filter running in a worker thread needs the GIL,
    and it copies `QgsLocatorResult` signal arguments, which are temporaries.
+10. **Focus keys.** Each key is a window-wide `QShortcut`, so Qt still lets text fields type `/`
+    and `\` normally. On the map canvas and the layer tree, `/` and `\` are also matched by
+    physical key (scancode), so they work in the Russian layout too.
+11. **Status text is transient, notifications are history.** A status message is shown in a label,
+    not appended to the log. Rendering alone would otherwise flood the log. Notifications are events,
+    so they go to the log.
 
 ## Known limitations / ideas
 
-- `/` is caught on the map canvas only (by design); other places use `Ctrl+K`.
+- In text fields (Python console, attribute table editors), `/` and `\` type characters. Use `Ctrl+K` there.
+- QGIS itself drops identical message-bar pushes in the same event-loop tick, so these never reach the `×N` grouping.
 - If the dock is floated as its own window, the suggestion list is clipped to that window.
 - Plugin actions without an objectName get path-based ids, which change if the plugin renames its menu.
 - No argument prompts (by design). An idea for later: "transparent" commands and a per-tool prompt
@@ -123,6 +157,7 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
 & "C:\Program Files\QGIS 4.2.3\bin\python-qgis.bat" tests\smoke_test.py shot.png
 ```
 
-This runs the plugin in an offscreen `QgsApplication` with a fake `iface`: 36 checks covering
-registry, ranking, aliases, the `/` hook, keys, current-command badge, status bar takeover,
-`?` locator mode, the alias editor, and unload.
+This runs the plugin in an offscreen `QgsApplication` with a fake `iface`. About 60 checks cover the registry, ranking, alias ordering by script, focus keys (`/` `\`
+and custom ones), Space on an arrow selection, the current-command badge, the status bar
+takeover, message bar and status interception, grouping, overlay mode, `?` locator mode, the
+alias editor, and unload.

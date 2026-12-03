@@ -99,6 +99,10 @@ class Command:
 # ---------------------------------------------------------------------------
 # scoring
 # ---------------------------------------------------------------------------
+def is_cyrillic(text):
+    return bool(re.search("[а-яё]", text or "", re.IGNORECASE))
+
+
 def _subsequence(q, s):
     it = iter(s)
     return all(c in it for c in q)
@@ -245,6 +249,8 @@ class CommandRegistry:
             seen.add(id(action))
             keep.append(action)
             name = action.objectName()
+            if name.startswith("mProcessingUserMenu_"):
+                return  # Processing's menu copy of an algorithm: the algorithm itself is listed
             cid = name if name and not name.startswith("qt_") else "act:" + "/".join(path + [title])
             if cid in used_ids:
                 return
@@ -379,7 +385,15 @@ class CommandRegistry:
         return (cid, self.get(cid)) if cid else (None, None)
 
     def search(self, query, limit=60):
-        """Return [(score, Command, alias_list)] best first."""
+        """Return [(score, Command, aliases)] best first.
+
+        Aliases are ordered by relevance to what was typed: exact match, then
+        prefix match, then aliases in the same script (Cyrillic/Latin) as the
+        effective query. The effective query is the variant that actually found
+        the command: if the command was only found through the keyboard-layout
+        swap ("мшуц" -> "view"), the user typed in the wrong layout and Latin
+        aliases come first.
+        """
         self.ensure_fresh()
         query = query.strip()
         if not query:
@@ -403,7 +417,7 @@ class CommandRegistry:
                     if c is None:
                         continue
                     s = (5000 if alias == uq else 3000 - len(alias) * 10) - penalty
-                    self._keep(best, c, s)
+                    self._keep(best, c, s, q)
             pool = list(self._commands.values())
             if vi == 0:
                 pool += self._live_pages(q)
@@ -415,23 +429,43 @@ class CommandRegistry:
                     s += self.usage.bonus(c.id) - penalty
                     if not c.is_enabled():
                         s -= 150
-                    self._keep(best, c, s)
+                    self._keep(best, c, s, q)
 
         ranked = sorted(best.values(), key=lambda sc: (-sc[0], sc[1].title))
-        return [(s, c, self.aliases.aliases_for(c.id)) for s, c in ranked[:limit]]
+        return [(s, c, self.ordered_aliases(c.id, q)) for s, c, q in ranked[:limit]]
+
+    def ordered_aliases(self, cid, query=""):
+        aliases = self.aliases.aliases_for(cid)
+        if len(aliases) < 2:
+            return aliases
+        uq = (query or "").strip().upper()
+        if uq:
+            want_cyr = is_cyrillic(uq)
+        else:
+            from .i18n import is_russian
+            want_cyr = is_russian()
+
+        def key(a):
+            return (
+                0 if uq and a == uq else 1 if uq and a.startswith(uq) else 2,
+                0 if is_cyrillic(a) == want_cyr else 1,
+                len(a),
+                a,
+            )
+        return sorted(aliases, key=key)
 
     @staticmethod
-    def _keep(best, c, s):
+    def _keep(best, c, s, q):
         cur = best.get(c.id)
         if cur is None or cur[0] < s:
-            best[c.id] = (s, c)
+            best[c.id] = (s, c, q)
 
     def _recent(self, limit):
         out = []
         for cid in self.usage.recent(limit):
             c = self.get(cid)
             if c is not None:
-                out.append((0, c, self.aliases.aliases_for(cid)))
+                out.append((0, c, self.ordered_aliases(cid)))
         return out
 
 

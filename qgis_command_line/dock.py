@@ -6,7 +6,7 @@ import traceback
 from qgis.core import Qgis, QgsMessageLog, QgsSettings
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from qgis.PyQt.QtGui import QFontMetrics, QGuiApplication
+from qgis.PyQt.QtGui import QColor, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QTextCursor
 from qgis.PyQt.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
     QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget,
@@ -49,6 +49,39 @@ class CommandInput(QLineEdit):
         self.controller.on_focus_in()
 
 
+class HistoryFrame(QWidget):
+    """Holds the log. In the light (overlay) mode it paints a translucent
+    background that fades out towards the top, so the map shows through."""
+
+    def __init__(self, theme, parent=None):
+        super().__init__(parent)
+        self.setObjectName("CmdLineHistory")
+        self.theme = theme
+        self.fade = False
+
+    def set_fade(self, on):
+        self.fade = on
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, on)
+        self.update()
+
+    def paintEvent(self, e):
+        if not self.fade:
+            return
+        p = QPainter(self)
+        g = QLinearGradient(0, 0, 0, self.height())
+        top = QColor(self.theme.c["bg"])
+        top.setAlphaF(0.0)
+        mid = QColor(self.theme.c["bg"])
+        mid.setAlphaF(0.55)
+        bottom = QColor(self.theme.c["bg"])
+        bottom.setAlphaF(0.85)
+        g.setColorAt(0.0, top)
+        g.setColorAt(0.55, mid)
+        g.setColorAt(1.0, bottom)
+        p.fillRect(self.rect(), g)
+        p.end()
+
+
 class CommandLineDock(QgsDockWidget):
     command_executed = pyqtSignal(str)
 
@@ -65,20 +98,30 @@ class CommandLineDock(QgsDockWidget):
         self._executing = False
         self._activity = ("idle", "")
 
+        self.mode = "dock"
+        self._last_plain = None
+        self._repeat = 1
+        self._placeholder = None
+
         root = QWidget(self)
         root.setObjectName("CmdLineRoot")
+        self.root = root
         lay = QVBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        self.log = QPlainTextEdit(root)
+        self.history = HistoryFrame(theme, root)
+        hl = QVBoxLayout(self.history)
+        hl.setContentsMargins(0, 0, 0, 0)
+        self.log = QPlainTextEdit(self.history)
         self.log.setObjectName("CmdLineLog")
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
         self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.log.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        lay.addWidget(self.log, 1)
+        hl.addWidget(self.log)
+        lay.addWidget(self.history, 1)
 
         row = QWidget(root)
         row.setObjectName("CmdLineInputRow")
@@ -91,10 +134,16 @@ class CommandLineDock(QgsDockWidget):
         self.prompt = QLabel(tr("Command:"), row)
         self.prompt.setObjectName("CmdLinePrompt")
         self.input = CommandInput(self, row)
-        self.input.setPlaceholderText(tr("Type a command or alias. / on the map focuses this line. ? searches QGIS. F1 help."))
+        self.input.setPlaceholderText(tr("Type a command or alias. / or \\ focuses this line. ? searches QGIS. F1 help."))
+        self.status = QLabel(row)
+        self.status.setObjectName("CmdLineStatus")
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.status.hide()
+        self._status_text = ""
         rl.addWidget(self.badge)
         rl.addWidget(self.prompt)
         rl.addWidget(self.input, 1)
+        rl.addWidget(self.status)
         lay.addWidget(row, 0)
         self.setWidget(root)
 
@@ -115,17 +164,77 @@ class CommandLineDock(QgsDockWidget):
     # ------------------------------------------------------------------ look
     def apply_theme(self):
         self.theme.reload()
-        for w in (self.log, self.badge, self.prompt, self.input, self.popup):
+        for w in (self.log, self.badge, self.prompt, self.input, self.popup, self.status):
             w.setFont(self.theme.font)
-        self.widget().setStyleSheet(self.theme.stylesheet())
+        self.root.setStyleSheet(self.theme.stylesheet(self.mode))
         self.popup.setStyleSheet(self.theme.stylesheet())
+        self.log.viewport().setAutoFillBackground(self.mode != "overlay")
         fm = QFontMetrics(self.theme.font)
         self.log.setMinimumHeight(fm.lineSpacing() * 2 + 6)
         self.input_row.setFixedHeight(fm.lineSpacing() + 10)
+        self._show_status()
+        if self.mode == "overlay":
+            self._place_overlay()
+
+    # ------------------------------------------------------------ display mode
+    OVERLAY_LINES = 6
+    OVERLAY_MARGIN = 12
+
+    def set_mode(self, mode):
+        """'dock': classic panel. 'overlay': light line floating over the map,
+        opaque only where the command is typed, history fading out above it."""
+        mode = "overlay" if mode == "overlay" else "dock"
+        if mode == self.mode:
+            return
+        canvas = self.iface.mapCanvas()
+        self.mode = mode
+        if mode == "overlay":
+            self._placeholder = QWidget()
+            self.setWidget(self._placeholder)
+            self.root.setParent(canvas)
+            canvas.installEventFilter(self)
+            self.history.set_fade(True)
+            self.toggleViewAction().setVisible(False)
+            self.hide()
+            self.root.show()
+        else:
+            canvas.removeEventFilter(self)
+            self.history.set_fade(False)
+            self.setWidget(self.root)
+            if self._placeholder is not None:
+                self._placeholder.deleteLater()
+                self._placeholder = None
+            self.toggleViewAction().setVisible(True)
+            self.root.show()
+            self.show()
+        self.apply_theme()
+
+    def _place_overlay(self):
+        canvas = self.iface.mapCanvas()
+        fm = QFontMetrics(self.theme.font)
+        m = self.OVERLAY_MARGIN
+        h = fm.lineSpacing() * self.OVERLAY_LINES + 8 + self.input_row.height()
+        w = max(200, canvas.width() - 2 * m)
+        self.root.setGeometry(m, max(0, canvas.height() - h - m), w, h)
+        self.root.raise_()
+
+    def eventFilter(self, obj, ev):
+        if self.mode == "overlay" and obj is self.iface.mapCanvas() and ev.type() == QEvent.Type.Resize:
+            self._place_overlay()
+        return super().eventFilter(obj, ev)
 
     # ------------------------------------------------------------- logging
-    def _append(self, parts):
-        """parts: [(text, color_key|None)]"""
+    def _append(self, parts, group=True):
+        """parts: [(text, color_key|None)]. Identical consecutive lines are
+        grouped into one line with a counter (×N)."""
+        plain_text = "".join(t for t, _k in parts)
+        if group and plain_text == self._last_plain and self.log.document().blockCount() > 0:
+            self._repeat += 1
+            self._remove_last_line()
+            parts = list(parts) + [(f"  ×{self._repeat}", "keyword")]
+        else:
+            self._repeat = 1
+        self._last_plain = plain_text
         out = []
         for text, key in parts:
             t = html.escape(text).replace(" ", "&nbsp;")
@@ -133,6 +242,48 @@ class CommandLineDock(QgsDockWidget):
         self.log.appendHtml("".join(out))
         sb = self.log.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+    def _remove_last_line(self):
+        doc = self.log.document()
+        if doc.blockCount() <= 1:
+            self.log.clear()
+            return
+        cur = QTextCursor(doc.lastBlock())
+        cur.select(QTextCursor.SelectionType.BlockUnderCursor)
+        cur.removeSelectedText()
+
+    def notify(self, level, title, text):
+        """A message bar notification, shown as a log line."""
+        styles = {
+            Qgis.MessageLevel.Warning: ("⚠ ", "class"),
+            Qgis.MessageLevel.Critical: ("✖ ", "error"),
+            Qgis.MessageLevel.Success: ("✔ ", "string"),
+        }
+        glyph, key = styles.get(level, ("i ", "method"))
+        parts = [(glyph, key)]
+        if title:
+            parts.append((title + (": " if text else ""), key))
+        if text:
+            parts.append((text, "fg"))
+        self._append(parts)
+
+    def set_status(self, text):
+        """Transient status text (rendering, running algorithm …)."""
+        self._status_text = " ".join((text or "").split())
+        self._show_status()
+
+    def _show_status(self):
+        t = self._status_text
+        if not t:
+            self.status.hide()
+            return
+        fm = QFontMetrics(self.theme.font)
+        maxw = max(80, int(self.input_row.width() * 0.4))
+        el = fm.elidedText(t, Qt.TextElideMode.ElideRight, maxw)
+        self.status.setText(el)
+        self.status.setToolTip(t)
+        self.status.setFixedWidth(fm.horizontalAdvance(el) + 10)
+        self.status.show()
 
     def info(self, text):
         for line in text.splitlines() or [""]:
@@ -155,6 +306,8 @@ class CommandLineDock(QgsDockWidget):
 
     def clear_log(self):
         self.log.clear()
+        self._last_plain = None
+        self._repeat = 1
 
     # ------------------------------------------------------------ activity
     def set_activity(self, state, text):
@@ -175,9 +328,13 @@ class CommandLineDock(QgsDockWidget):
 
     # ----------------------------------------------------------- focusing
     def activate(self, text=""):
-        if not self.isVisible():
-            self.show()
-        self.raise_()
+        if self.mode == "overlay":
+            self.root.show()
+            self.root.raise_()
+        else:
+            if not self.isVisible():
+                self.show()
+            self.raise_()
         self.input.setFocus(Qt.FocusReason.ShortcutFocusReason)
         if text:
             self.input.setText(text)
@@ -271,6 +428,11 @@ class CommandLineDock(QgsDockWidget):
             self.submit()
             return True
         if key == Qt.Key.Key_Space and not (mods & Qt.KeyboardModifier.ControlModifier):
+            # A suggestion chosen with the arrow keys is applied by Space as well.
+            cur = self.popup.current() if popup_on and self._user_moved else None
+            if cur is not None:
+                self.execute(cur.command, typed=None if text.startswith("?") else text)
+                return True
             if not text.strip():
                 self.repeat_last()
                 return True
@@ -352,6 +514,7 @@ class CommandLineDock(QgsDockWidget):
         self.execute(cmd, repeat=True)
 
     def execute(self, cmd, typed=None, repeat=False):
+        self._user_moved = False
         self.hide_popup()
         self.input.clear()
         self.prompt.setText(tr("Command:"))
@@ -416,6 +579,7 @@ class CommandLineDock(QgsDockWidget):
             m.exec(global_pos)
 
     def shutdown(self):
+        self.set_mode("dock")
         self._refresh_timer.stop()
         self.popup.hide()
         self.popup.setParent(None)

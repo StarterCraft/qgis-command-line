@@ -17,8 +17,9 @@ QgsApplication.processingRegistry().addProvider(QgsNativeAlgorithms())
 
 from qgis.PyQt.QtCore import Qt, QEvent, pyqtSignal, QObject
 from qgis.PyQt.QtGui import QKeyEvent, QAction
-from qgis.PyQt.QtWidgets import QMainWindow, QMenu, QToolBar, QApplication, QStatusBar
-from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom, QgsLocatorWidget
+from qgis.PyQt.QtWidgets import QMainWindow, QMenu, QToolBar, QApplication, QStatusBar, QDockWidget, QTreeView, QLineEdit, QWidget, QVBoxLayout
+from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom, QgsLocatorWidget, QgsMessageBar, QgsStatusBar
+from qgis.core import Qgis
 
 
 class FakeIface(QObject):
@@ -29,9 +30,22 @@ class FakeIface(QObject):
         self.mw = QMainWindow()
         self.mw.resize(1200, 800)
         self.canvas = QgsMapCanvas(self.mw)
-        self.mw.setCentralWidget(self.canvas)
+        central = QWidget(self.mw)
+        cl = QVBoxLayout(central)
+        self.bar = QgsMessageBar(central)
+        cl.addWidget(self.bar)
+        cl.addWidget(self.canvas)
+        self.mw.setCentralWidget(central)
+        self.sbar = QgsStatusBar(self.mw.statusBar())
+        self.sbar.setParentStatusBar(self.mw.statusBar())
+        self.mw.statusBar().addPermanentWidget(self.sbar, 10)
         self.loc = QgsLocatorWidget(self.mw)
-        self.mw.statusBar().addPermanentWidget(self.loc)
+        self.sbar.addPermanentWidget(self.loc)
+        ltd = QDockWidget("Layers", self.mw)
+        self.ltv = QTreeView(ltd)
+        ltd.setWidget(self.ltv)
+        self.mw.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, ltd)
+        self.text_field = QLineEdit(ltd)
         m = self.mw.menuBar().addMenu("&View")
         self.pan = QAction("&Pan Map", self.mw); self.pan.setObjectName("mActionPan"); self.pan.setCheckable(True)
         self.zin = QAction("Zoom &In", self.mw); self.zin.setObjectName("mActionZoomIn"); self.zin.setCheckable(True)
@@ -52,6 +66,9 @@ class FakeIface(QObject):
         self.registered = []
 
     def mainWindow(self): return self.mw
+    def messageBar(self): return self.bar
+    def statusBarIface(self): return self.sbar
+    def layerTreeView(self): return self.ltv
     def mapCanvas(self): return self.canvas
     def actionPan(self): return self.pan
     def pluginMenu(self): return self.plugin_menu
@@ -161,7 +178,10 @@ try:
 
     # takeover
     check(not iface.loc.isVisible(), "status-bar locator hidden")
-    check(plugin.focus_action.shortcut().toString() == "Ctrl+K", "Ctrl+K bound to command line")
+    keys = [sc.key().toString() for sc in plugin.focus_keys.shortcuts]
+    check(set(keys) == {"/", "\\", "Ctrl+K"}, "default focus keys: %s" % keys)
+    from qgis_command_line.locator_bridge import find_locator_widget
+    check(find_locator_widget(iface) is not None, "locator widget found")
 
     # locator bridge
     check(plugin.locator._ensure() is not None, "locator bridge ensures (filters: %d)" % len(plugin.locator.app_filters()))
@@ -195,6 +215,99 @@ try:
     unresolved = [d.table.item(r, 0).text() for r in range(d.table.rowCount()) if "⚠" in d.table.item(r, 2).text()]
     print("     unresolved in fake env (expected for mAction* absent here):", len(unresolved))
 
+
+    # --- (2) Space applies a suggestion chosen with the arrows ---
+    iface.canvas.setMapTool(iface.pan_tool)
+    inp.setFocus(); inp.setText("zoom"); dock._on_edited("zoom"); dock.refresh()
+    titles = [i.command.title for i in dock.popup.items() if i.command]
+    target = "Zoom In"
+    idx = titles.index(target)
+    for _ in range(idx + 1):  # first Down only marks "moved" when popup already open
+        key(Qt.Key.Key_Down, target=inp)
+    while dock.popup.current() and dock.popup.current().command.title != target:
+        key(Qt.Key.Key_Down, target=inp)
+    key(Qt.Key.Key_Space, " ", target=inp)
+    check(iface.canvas.mapTool() is iface.zoom_tool, "Space runs the suggestion chosen with arrows")
+    iface.canvas.setMapTool(iface.pan_tool)
+
+    # --- (4/5) alias order follows the language of the query ---
+    plugin.aliases.assign("VIEW", "mActionZoomIn")
+    plugin.aliases.assign("ВИД", "mActionZoomIn")
+    reg = plugin.registry
+    def top_alias(q):
+        for _s, c, al in reg.search(q):
+            if c.id == "mActionZoomIn":
+                return al[0] if al else None
+    r = reg.search("view")
+    check(r[0][1].id == "mActionZoomIn" and r[0][2][0] == "VIEW", "'view' -> command with alias VIEW first, shows VIEW: %s" % r[0][2])
+    r = reg.search("вид")
+    check(r[0][1].id == "mActionZoomIn" and r[0][2][0] == "ВИД", "'вид' -> shows ВИД first: %s" % r[0][2])
+    check(top_alias("мшуц") == "VIEW", "wrong layout 'мшуц' -> Latin alias VIEW: %s" % top_alias("мшуц"))
+    check(top_alias("ВИ") == "ВИД", "Cyrillic prefix shows Cyrillic alias")
+    check(top_alias("zoom") == "VIEW" or top_alias("zoom") in ("ZI", "ZZ"), "Latin title query shows a Latin alias: %s" % top_alias("zoom"))
+
+    # --- (3) message bar notifications go to the command line ---
+    iface.bar.pushWarning("Layer", "Something <b>odd</b> happened")
+    for _ in range(5): app.processEvents()
+    check("Layer: Something odd happened" in dock.log.toPlainText(), "warning shown in the command line")
+    check(len(iface.bar.items()) == 0, "warning removed from the message bar")
+    from qgis.PyQt.QtWidgets import QProgressBar
+    iface.bar.pushWidget(QProgressBar(), Qgis.MessageLevel.Info)
+    for _ in range(5): app.processEvents()
+    check(len(iface.bar.items()) == 1, "message bar items with widgets stay in the bar")
+    iface.bar.clearWidgets()
+
+    # --- (11) identical messages are grouped ---
+    dock.clear_log()
+    dock.info("same thing"); dock.info("same thing"); dock.info("same thing")
+    lines = dock.log.toPlainText().splitlines()
+    check(lines == ["same thing  ×3"], "identical lines grouped: %s" % lines)
+    dock.info("other"); dock.info("same thing")
+    check(dock.log.toPlainText().splitlines()[-1] == "same thing", "grouping only for consecutive lines")
+
+    # --- (10) status bar text mirrored ---
+    iface.mw.statusBar().showMessage("Rendering map…")
+    app.processEvents()
+    check(dock.status.isVisible() and "Rendering" in dock.status.toolTip(), "status message shown in the command line")
+    check(plugin.status_mirror.edit.isHidden(), "status bar message field hidden")
+    iface.mw.statusBar().clearMessage(); app.processEvents()
+    check(not dock.status.isVisible(), "status cleared")
+
+    # --- (6/7) focus keys anywhere: '\' on canvas, '/' as shortcut, '/' still types in text fields ---
+    from qgis.PyQt.QtTest import QTest
+    iface.mw.activateWindow(); QTest.qWaitForWindowActive(iface.mw, 2000)
+    iface.canvas.setFocus(); app.processEvents()
+    key(Qt.Key.Key_Backslash, "\\", target=iface.canvas)
+    check(inp.hasFocus(), "'\\' on the canvas focuses the command line")
+    iface.ltv.setFocus(); app.processEvents()
+    QTest.keyClick(iface.ltv, Qt.Key.Key_Slash); app.processEvents()
+    check(inp.hasFocus(), "'/' in the layer tree focuses the command line")
+    iface.text_field.setFocus(); app.processEvents()
+    QTest.keyClick(iface.text_field, Qt.Key.Key_Slash, Qt.KeyboardModifier.NoModifier); app.processEvents()
+    check(iface.text_field.text() == "/" and not inp.hasFocus(), "'/' still types into text fields")
+    from qgis_command_line import settings as cl_settings
+    cl_settings.set_focus_keys(["F9", "Ctrl+Shift+Space"])
+    plugin.apply_settings()
+    check([sc.key().toString() for sc in plugin.focus_keys.shortcuts] == ["F9", "Ctrl+Shift+Space"], "several custom focus keys")
+    iface.ltv.setFocus(); app.processEvents()
+    QTest.keyClick(iface.ltv, Qt.Key.Key_F9); app.processEvents()
+    check(inp.hasFocus(), "custom key F9 focuses the command line")
+    cl_settings.set_focus_keys(cl_settings.DEFAULT_KEYS); plugin.apply_settings()
+
+    # --- (12) light overlay mode ---
+    cl_settings.put("display_mode", "overlay"); plugin.apply_settings(); app.processEvents()
+    check(dock.root.parentWidget() is iface.canvas and dock.root.isVisible(), "overlay: line lives over the map")
+    check(not dock.isVisible(), "overlay: dock hidden")
+    g = dock.root.geometry()
+    check(g.bottom() <= iface.canvas.height() and g.width() > 100, "overlay placed at bottom of canvas: %s" % (g.getRect(),))
+    check(dock.history.fade and dock.history.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents), "overlay history fades and lets mouse through")
+    dock.activate(); app.processEvents()
+    check(inp.hasFocus(), "overlay: activate focuses the input")
+    if SHOT:
+        dock.info("overlay history line 1"); dock.info("overlay history line 2")
+        iface.mw.grab().save(SHOT.replace(".png", "_overlay.png"))
+    cl_settings.put("display_mode", "dock"); plugin.apply_settings(); app.processEvents()
+    check(dock.widget() is dock.root and dock.isVisible(), "back to dock mode")
 
     # --- '?' locator mode with a python filter (exercises clone + async) ---
     from qgis.core import QgsLocatorFilter, QgsLocatorResult
@@ -231,7 +344,8 @@ try:
     plugin.unload()
     app.processEvents()
     check(iface.loc.isVisible(), "unload restores status-bar locator")
-    check(plugin.focus_action not in iface.registered, "unload unregisters action")
+    check(not plugin.focus_keys.shortcuts, "unload removes focus keys")
+    check(not plugin.status_mirror and iface.sbar.findChildren(QLineEdit)[0].isVisibleTo(iface.sbar), "unload restores status message field")
 except Exception:
     traceback.print_exc()
     ok = False

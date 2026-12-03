@@ -9,12 +9,35 @@ QgsLocator.registerFilter() restores the user's prefix/enabled settings.
 from qgis.core import QgsLocator, QgsLocatorResult
 from qgis.gui import QgsLocatorWidget
 from qgis.PyQt.QtCore import QObject, QTimer, pyqtSignal
+from qgis.PyQt.QtWidgets import QWidget
 
 from .commands import KIND_LOCATOR, Command, make_locator_context
 
+try:
+    from qgis.PyQt import sip
+except ImportError:  # pragma: no cover
+    import sip
+
 
 def find_locator_widget(iface):
-    return iface.mainWindow().findChild(QgsLocatorWidget)
+    """The status-bar QgsLocatorWidget of the main window.
+
+    In real QGIS (4.2.3 verified) sip does not resolve the app's locator widget to
+    its Python class, so findChild(QgsLocatorWidget) returns None and the widget is
+    seen as a plain QWidget named "LocatorWidget". Match on the C++ class name and
+    cast instead.
+    """
+    mw = iface.mainWindow()
+    w = mw.findChild(QgsLocatorWidget)
+    if w is not None:
+        return w
+    for scope in (mw.statusBar(), mw):
+        if scope is None:
+            continue
+        for c in scope.findChildren(QWidget):
+            if c.metaObject().className() == "QgsLocatorWidget":
+                return sip.cast(c, QgsLocatorWidget)
+    return None
 
 
 class LocatorBridge(QObject):
@@ -100,6 +123,11 @@ class LocatorBridge(QObject):
             loc.cancelWithoutBlocking()
         else:
             loc.deleteLater()
+
+    def invalidate(self):
+        """Forget cached filters (plugins may have registered new ones)."""
+        self._source_names = None
+        self._page_filter = None
 
     def page_filter(self):
         """A private clone of the 'optionpages' filter for synchronous use."""

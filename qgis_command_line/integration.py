@@ -1,15 +1,17 @@
-"""Glue with the QGIS main window: current-command tracking, '/' on the map,
-status-bar search takeover."""
+"""Glue with the QGIS main window: current-command tracking, focus keys,
+status-bar takeover, message bar / status message interception."""
 
+import re
 import sys
+import html as _html
 
-from qgis.PyQt.QtCore import QEvent, QObject, Qt
+from qgis.PyQt.QtCore import QEvent, QObject, Qt, QTimer
 from qgis.PyQt.QtGui import QKeySequence
-from qgis.PyQt.QtWidgets import QApplication
+from qgis.PyQt.QtWidgets import QApplication, QLineEdit
 
 from .commands import clean_text, split_camel
 from .compat import QShortcut
-from .locator_bridge import find_locator_widget
+from .locator_bridge import find_locator_widget, sip
 
 
 # ---------------------------------------------------------------------------
@@ -84,45 +86,96 @@ class ActivityTracker(QObject):
 
 
 # ---------------------------------------------------------------------------
-# '/' on the map canvas
+# focus keys
 # ---------------------------------------------------------------------------
-# Physical '/' key, layout-independent (on the Russian layout it types '.').
+# Physical keys, layout-independent: on the Russian layout the '/' key types '.'.
 if sys.platform.startswith("win"):
-    _SLASH_SCANCODES = {0x35, 0x135, 0xE035}
+    _SCANCODES = {"/": {0x35, 0x135, 0xE035}, "\\": {0x2B, 0x56}}
 elif sys.platform.startswith("linux"):
-    _SLASH_SCANCODES = {61, 106}  # xkb keycodes: slash, KP_Divide
+    _SCANCODES = {"/": {61, 106}, "\\": {51, 94}}  # xkb keycodes
 else:
-    _SLASH_SCANCODES = set()
+    _SCANCODES = {}
 
 _BLOCKING_MODS = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier
 
 
-def is_slash(ev):
-    if ev.modifiers() & _BLOCKING_MODS:
-        return False
-    return ev.text() == "/" or ev.key() == Qt.Key.Key_Slash or ev.nativeScanCode() in _SLASH_SCANCODES
+class FocusKeys(QObject):
+    """Every configured key sequence focuses the command line.
 
+    * Each sequence becomes a QShortcut on the main window. Qt itself lets text
+      fields (line edits, the Python console, spin boxes, cell editors) keep
+      printable keys, so '/' still types '/' wherever text is being edited.
+    * Single-character keys ('/' and '\\') are additionally recognised by their
+      physical key on the map canvas and the layer tree, so they work in any
+      keyboard layout.
+    """
 
-class SlashHook(QObject):
     def __init__(self, iface, dock, parent=None):
         super().__init__(parent)
+        self.iface = iface
         self.dock = dock
-        self.canvas = iface.mapCanvas()
-        self.targets = [self.canvas, self.canvas.viewport()]
-        for t in self.targets:
+        self.shortcuts = []
+        self.physical = set()
+        self.targets = []
+        canvas = iface.mapCanvas()
+        candidates = [canvas, canvas.viewport()]
+        try:
+            ltv = iface.layerTreeView()
+            if ltv is not None:
+                candidates.append(ltv)
+        except Exception:
+            pass
+        for t in candidates:
             t.installEventFilter(self)
+            self.targets.append(t)
+
+    def set_keys(self, sequences):
+        for sc in self.shortcuts:
+            sc.setEnabled(False)
+            sc.setParent(None)
+            sc.deleteLater()
+        self.shortcuts = []
+        self.physical = set()
+        mw = self.iface.mainWindow()
+        for s in sequences:
+            s = s.strip()
+            if not s:
+                continue
+            seq = QKeySequence(s)
+            if seq.isEmpty():
+                continue
+            sc = QShortcut(seq, mw)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(lambda: self.dock.activate())
+            sc.activatedAmbiguously.connect(lambda: self.dock.activate())
+            self.shortcuts.append(sc)
+            if s in _SCANCODES:
+                self.physical.add(s)
+
+    def _is_focus_key(self, ev):
+        if ev.modifiers() & _BLOCKING_MODS:
+            return False
+        txt = ev.text()
+        if txt and txt in self.physical:
+            return True
+        code = ev.nativeScanCode()
+        return any(code in _SCANCODES[k] for k in self.physical)
 
     def eventFilter(self, obj, ev):
         t = ev.type()
-        if t == QEvent.Type.ShortcutOverride and is_slash(ev):
-            ev.accept()  # make sure no global shortcut eats it
+        if t not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return False
+        if not self._is_focus_key(ev):
+            return False
+        if t == QEvent.Type.ShortcutOverride:
+            ev.accept()  # deliver as KeyPress to us, no shortcut / type-ahead
             return True
-        if t == QEvent.Type.KeyPress and is_slash(ev) and not ev.isAutoRepeat():
+        if not ev.isAutoRepeat():
             self.dock.activate()
-            return True
-        return False
+        return True
 
     def shutdown(self):
+        self.set_keys([])
         for t in self.targets:
             try:
                 t.removeEventFilter(self)
@@ -133,10 +186,11 @@ class SlashHook(QObject):
 # ---------------------------------------------------------------------------
 # status bar: remove the locator, take over Ctrl+K
 # ---------------------------------------------------------------------------
-class StatusBarTakeover:
+class StatusBarTakeover(QObject):
     LOCATOR_KEY = QKeySequence("Ctrl+K")
 
-    def __init__(self, iface):
+    def __init__(self, iface, parent=None):
+        super().__init__(parent)
         self.iface = iface
         self.widget = None
         self.was_visible = False
@@ -148,19 +202,35 @@ class StatusBarTakeover:
             return
         self.widget = find_locator_widget(self.iface)
         if self.widget is not None:
-            self.was_visible = self.widget.isVisible()
+            self.was_visible = self.widget.isVisible() or not self.widget.isHidden()
             self.widget.hide()
+            self.widget.installEventFilter(self)  # QGIS may show it again later
         for sc in self.iface.mainWindow().findChildren(QShortcut):
             if sc.isEnabled() and sc.key() == self.LOCATOR_KEY:
                 sc.setEnabled(False)
                 self.disabled_shortcuts.append(sc)
         self.active = True
 
+    def eventFilter(self, obj, ev):
+        if self.active and obj is self.widget and ev.type() == QEvent.Type.Show:
+            QTimer.singleShot(0, self._rehide)
+        return False
+
+    def _rehide(self):
+        if self.active and self.widget is not None:
+            self.widget.hide()
+
     def restore(self):
         if not self.active:
             return
-        if self.widget is not None and self.was_visible:
-            self.widget.show()
+        self.active = False
+        if self.widget is not None:
+            try:
+                self.widget.removeEventFilter(self)
+                if self.was_visible:
+                    self.widget.show()
+            except RuntimeError:
+                pass
         for sc in self.disabled_shortcuts:
             try:
                 sc.setEnabled(True)
@@ -168,4 +238,100 @@ class StatusBarTakeover:
                 pass
         self.disabled_shortcuts = []
         self.widget = None
-        self.active = False
+
+
+# ---------------------------------------------------------------------------
+# message bar notifications → command line
+# ---------------------------------------------------------------------------
+_TAG = re.compile(r"<[^>]+>")
+
+
+def plain(text):
+    text = re.sub(r"<br\s*/?>", " ", text or "", flags=re.IGNORECASE)
+    return " ".join(_html.unescape(_TAG.sub("", text)).split())
+
+
+class MessageBarInterceptor(QObject):
+    """Plain notifications (title + text) go to the command line instead of the
+    top message bar. Items with their own widgets (progress bars, buttons, links
+    that need clicking) are left in the bar."""
+
+    def __init__(self, iface, dock, parent=None):
+        super().__init__(parent)
+        self.dock = dock
+        self.bar = iface.messageBar()
+        self.bar.widgetAdded.connect(self._added)
+
+    def _typed_item(self, widget):
+        """widgetAdded delivers a plain QWidget wrapper; find the typed item."""
+        ptr = sip.unwrapinstance(widget)
+        for it in self.bar.items():
+            if sip.unwrapinstance(it) == ptr:
+                return it
+        return None
+
+    def _added(self, widget):
+        item = self._typed_item(widget)
+        if item is None:
+            return
+        try:
+            if item.widget() is not None:
+                return
+            title, text, level = plain(item.title()), plain(item.text()), item.level()
+        except RuntimeError:
+            return
+        self.dock.notify(level, title, text)
+        QTimer.singleShot(0, lambda it=item: self._pop(it))
+
+    def _pop(self, item):
+        try:
+            if item in self.bar.items():
+                self.bar.popWidget(item)
+        except RuntimeError:
+            pass
+
+    def shutdown(self):
+        try:
+            self.bar.widgetAdded.disconnect(self._added)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# status bar text ("Rendering…", "Running algorithm…") → command line
+# ---------------------------------------------------------------------------
+class StatusMessageMirror(QObject):
+    """QGIS writes status texts into a read-only QLineEdit inside QgsStatusBar
+    (QMainWindow.statusBar().showMessage() is forwarded there too). We hide that
+    field and show its text in the command line; coordinates, scale, progress bar
+    etc. stay in the status bar."""
+
+    def __init__(self, iface, dock, parent=None):
+        super().__init__(parent)
+        self.dock = dock
+        self.edit = None
+        sb = iface.statusBarIface()
+        if sb is None:
+            return
+        edits = sb.findChildren(QLineEdit, "", Qt.FindChildOption.FindDirectChildrenOnly)
+        if not edits:
+            return
+        self.edit = edits[0]
+        self.was_visible = not self.edit.isHidden()
+        self.edit.textChanged.connect(self._changed)
+        self.edit.hide()
+        self._changed(self.edit.text())
+
+    def _changed(self, text):
+        self.dock.set_status(text)
+
+    def shutdown(self):
+        if self.edit is None:
+            return
+        try:
+            self.edit.textChanged.disconnect(self._changed)
+            if self.was_visible:
+                self.edit.show()
+        except RuntimeError:
+            pass
+        self.dock.set_status("")
