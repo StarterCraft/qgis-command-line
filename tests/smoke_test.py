@@ -561,25 +561,38 @@ try:
     from qgis.PyQt.QtCore import QTimer
     import time
     seen = {}
+    def last_lines(n=3):
+        return [b.replace(" ", " ") for b in dock.log.toPlainText().splitlines()[-n:]]
     def blocking():
-        seen["bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
-        seen["label"] = dock.busy_label.text()
+        seen["line"] = last_lines(1)[0]
         c = QApplication.overrideCursor()
         seen["cursor"] = c is not None and c.shape() == Qt.CursorShape.WaitCursor
         seen["taskbar"] = dock.busy._taskbar._busy
         if os.environ.get("BUSY_SHOT"):
             iface.mw.grab().save(os.environ["BUSY_SHOT"])
     dock.execute(Command("test:block", "Long job", KIND_META, blocking))
-    check(seen.get("bar") and "Long job" in seen.get("label", ""), "running: busy bar + label shown during the command: %s" % seen)
+    running = qgis_command_line.i18n.tr("running…")
+    check("Long job" in seen.get("line", "") and seen["line"].rstrip().endswith(running),
+          "running: '… running…' line written before the command: %r" % seen.get("line"))
     check(seen.get("cursor") and seen.get("taskbar"), "running: wait cursor + taskbar busy during the command")
-    check(not dock.busy_bar.isVisibleTo(dock.input_row) and QApplication.overrideCursor() is None
-          and not dock.busy._taskbar._busy, "running state cleared after the command")
-    check(dock.busy_bar.minimum() == 0 and dock.busy_bar.maximum() == 0, "busy bar is indeterminate")
+    check(QApplication.overrideCursor() is None and not dock.busy._taskbar._busy, "busy state cleared after the command")
+    ll = last_lines(2)
+    check("Long job" in ll[-1] and running not in ll[-1] and running not in ll[-2],
+          "running line replaced by the command line: %r" % ll)
+    dock.execute(Command("test:block", "Long job", KIND_META, lambda: None))
+    ll = last_lines(2)
+    check(ll[-1].endswith("×2") and "Long job" not in ll[-2], "repeated command groups as ×2: %r" % ll)
+    def chatty():
+        dock.info("inner message")
+    dock.execute(Command("test:chatty", "Chatty job", KIND_META, chatty))
+    ll = last_lines(2)
+    check("Chatty job" in ll[0] and running not in ll[0] and ll[1] == "inner message",
+          "running line rewritten in place when the command logged after it: %r" % ll)
 
     def modal_then_work():
         dlg = QDialog(iface.mw); dlg.setModal(True)
         def inside():
-            seen["modal_bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+            seen["modal_busy"] = dock.busy.shown
             seen["modal_cursor"] = QApplication.overrideCursor()
             dlg.accept()
         def later():  # give the poll timer a chance inside the dialog's loop
@@ -589,22 +602,26 @@ try:
         t0 = time.time()
         while time.time() - t0 < 0.5:  # the command goes on working, pumping events
             app.processEvents(); time.sleep(0.02)
-        seen["after_bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+        seen["after_busy"] = dock.busy.shown
     dock.execute(Command("test:modal", "Modal job", KIND_META, modal_then_work))
-    check(seen.get("modal_bar") is False and seen.get("modal_cursor") is None,
-          "running state hidden under a modal dialog (no wait cursor over it)")
-    check(seen.get("after_bar") is True, "running state back when the dialog closes and the command goes on")
+    check(seen.get("modal_busy") is False and seen.get("modal_cursor") is None,
+          "busy state off under a modal dialog (no wait cursor over it)")
+    check(seen.get("after_busy") is True, "busy state back when the dialog closes and the command goes on")
     check(QApplication.overrideCursor() is None, "no wait cursor left after a modal command")
 
     def nested():
         dock.execute(Command("test:inner", "Inner", KIND_META, lambda: None))
-        seen["nested_bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+        seen["nested_busy"] = dock.busy.shown
     dock.execute(Command("test:outer", "Outer", KIND_META, nested))
-    check(seen.get("nested_bar") and QApplication.overrideCursor() is None, "command inside a command: one running state")
+    ll = last_lines(2)
+    check(seen.get("nested_busy") and QApplication.overrideCursor() is None
+          and not any(running in l for l in ll), "command inside a command: one busy state, both lines finished: %r" % ll)
     def boom():
         raise RuntimeError("boom")
     dock.execute(Command("test:boom", "Boom", KIND_META, boom))
-    check(QApplication.overrideCursor() is None and not dock.busy.active, "running state cleared after a failing command")
+    ll = last_lines(2)
+    check(QApplication.overrideCursor() is None and not dock.busy.active and "Boom" in ll[0]
+          and running not in ll[0] and "boom" in ll[1], "failing command: line finished, error after it: %r" % ll)
 
     # --- screenshot ---
     dock.log.clear(); dock.info(qgis_command_line.i18n.tr("HELP_TEXT").splitlines()[0])

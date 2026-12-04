@@ -11,7 +11,7 @@ from qgis.PyQt.QtCore import QEvent, QRect, QRectF, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QRegion, QTextCursor
 from qgis.PyQt.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
-    QPlainTextEdit, QProgressBar, QSizePolicy, QVBoxLayout, QWidget,
+    QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .aliases import layout_swap
@@ -222,26 +222,13 @@ class CommandLineDock(QgsDockWidget):
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status.hide()
         self._status_text = ""
-        # running state: shown while a command blocks the main thread
-        self.busy_label = QLabel(row)
-        self.busy_label.setObjectName("CmdLineBusy")
-        self.busy_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        self.busy_label.hide()
-        self.busy_bar = QProgressBar(row)
-        self.busy_bar.setObjectName("CmdLineBusyBar")
-        self.busy_bar.setRange(0, 0)  # indeterminate
-        self.busy_bar.setTextVisible(False)
-        self.busy_bar.setFixedWidth(80)
-        self.busy_bar.hide()
         rl.addWidget(self.badge)
         rl.addWidget(self.prompt)
         rl.addWidget(self.input, 1)
         rl.addWidget(self.status)
-        rl.addWidget(self.busy_label)
-        rl.addWidget(self.busy_bar)
         lay.addWidget(row, 0)
         self.setWidget(root)
-        self.busy = BusyIndicator(iface.mainWindow(), self.busy_label, self.busy_bar)
+        self.busy = BusyIndicator(iface.mainWindow())
 
         # light mode: mouse mask over the visible parts + hover emphasis
         self._hovered = False
@@ -272,7 +259,7 @@ class CommandLineDock(QgsDockWidget):
     # ------------------------------------------------------------------ look
     def apply_theme(self):
         self.theme.reload()
-        for w in (self.log, self.badge, self.prompt, self.input, self.popup, self.status, self.busy_label):
+        for w in (self.log, self.badge, self.prompt, self.input, self.popup, self.status):
             w.setFont(self.theme.font)
         self.root.setStyleSheet(self.theme.stylesheet(self.mode))
         self.popup.setStyleSheet(self.theme.stylesheet())
@@ -280,8 +267,6 @@ class CommandLineDock(QgsDockWidget):
         fm = QFontMetrics(self.theme.font)
         self.log.setMinimumHeight(fm.lineSpacing() * 2 + 6)
         self.input_row.setFixedHeight(fm.lineSpacing() + 10)
-        self.busy_bar.setFixedHeight(max(6, fm.lineSpacing() // 2))
-        self.busy_label.setMaximumWidth(max(80, fm.horizontalAdvance("M") * 28))
         self._show_status()
         if self.mode == "overlay":
             self._place_overlay()
@@ -419,14 +404,17 @@ class CommandLineDock(QgsDockWidget):
         else:
             self._repeat = 1
         self._last_plain = plain_text
+        self.log.appendHtml(self._html(parts))
+        sb = self.log.verticalScrollBar()
+        sb.setValue(sb.maximum())
+        self._show_history()
+
+    def _html(self, parts):
         out = []
         for text, key in parts:
             t = html.escape(text).replace(" ", "&nbsp;")
             out.append(f'<span style="color:{self.theme.hex(key)}">{t}</span>' if key else t)
-        self.log.appendHtml("".join(out))
-        sb = self.log.verticalScrollBar()
-        sb.setValue(sb.maximum())
-        self._show_history()
+        return "".join(out)
 
     def _remove_last_line(self):
         doc = self.log.document()
@@ -477,7 +465,39 @@ class CommandLineDock(QgsDockWidget):
     def error(self, text):
         self._append([("!  ", "error"), (text, "error")])
 
-    def log_command(self, typed, cmd, repeat=False):
+    # A command runs in the GUI thread and may freeze QGIS for long: before it
+    # starts, its line is written with "running…" and painted at once; when it
+    # returns, that line becomes the ordinary command line.
+    def _begin_running(self, parts):
+        grouping = (self._last_plain, self._repeat)
+        running = list(parts) + [("   " + tr("running…"), "comment")]
+        self._append(running, group=False)
+        anchor = QTextCursor(self.log.document().lastBlock())  # follows edits above it
+        if self.mode == "overlay":
+            self._update_mask()  # the new line must be inside the mask to be seen
+        self.root.repaint()  # the event loop may not run again for a while
+        return anchor, "".join(t for t, _k in running), grouping
+
+    def _finish_running(self, token, parts):
+        anchor, running_plain, grouping = token
+        block = anchor.block()
+        doc = self.log.document()
+        if not block.isValid() or block.text().replace(" ", " ") != running_plain:
+            self._append(parts)  # the log was cleared or trimmed meanwhile
+        elif block == doc.lastBlock():
+            # nothing was logged meanwhile: replace it, grouping as usual (×N)
+            self._remove_last_line()
+            self._last_plain, self._repeat = grouping
+            self._append(parts)
+        else:
+            # the command logged something after it: rewrite the line in place
+            cur = QTextCursor(block)
+            cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            cur.insertHtml(self._html(parts))
+        if self.mode == "overlay":
+            self._mask_timer.start(0)
+
+    def _command_parts(self, typed, cmd, repeat=False):
         alias = self._canonical_alias(typed, cmd.id)
         parts = [("» ", "keyword")]
         if repeat:
@@ -487,7 +507,7 @@ class CommandLineDock(QgsDockWidget):
         parts.append((cmd.title, "fg"))
         if cmd.kind != KIND_LOCATOR:
             parts.append(("   " + cmd.id, "comment"))
-        self._append(parts)
+        return parts
 
     def _canonical_alias(self, typed, cid):
         """The alias as it is defined, not as it was typed: "ИГА" typed in the
@@ -755,16 +775,17 @@ class CommandLineDock(QgsDockWidget):
         self.hide_popup()
         self.input.clear()
         self.prompt.setText(tr("Command:"))
-        self.log_command(typed, cmd, repeat)
+        parts = self._command_parts(typed, cmd, repeat)
         if cmd.kind != KIND_LOCATOR:
             self.last_command_id = cmd.id
             self.registry.usage.bump(cmd.id)
         self._executing = True
         # The command runs in this (GUI) thread and may block it for long:
-        # show the running state first. `busy` is held here, it outlives the
-        # dock if the command unloads the plugin.
+        # say so first (see _begin_running). `busy` (wait cursor, taskbar) is
+        # held here: it outlives the dock if the command unloads the plugin.
+        running = self._begin_running(parts)
         busy = self.busy
-        busy.begin(tr("Running: {0}", cmd.title))
+        busy.begin()
         try:
             cmd.run()
         except CommandUnavailable:
@@ -780,6 +801,7 @@ class CommandLineDock(QgsDockWidget):
         # the dock is then already deleted, and must not be touched any more.
         if sip.isdeleted(self):
             return
+        self._finish_running(running, parts)
         self._executing = False
         self.command_executed.emit(cmd.id)
         QTimer.singleShot(0, self.keep_focus)

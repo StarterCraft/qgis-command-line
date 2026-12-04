@@ -68,9 +68,6 @@ class Theme:
 #CmdLineInputRow {{ {row} }}
 #CmdLinePrompt {{ color: {c('keyword')}; background: transparent; padding-left: 4px; }}
 #CmdLineStatus {{ color: {c('comment')}; background: transparent; padding-right: 4px; }}
-#CmdLineBusy {{ color: {c('keyword')}; background: transparent; }}
-#CmdLineBusyBar {{ background: {c('margin_bg')}; border: none; border-radius: 2px; }}
-#CmdLineBusyBar::chunk {{ background: {c('keyword')}; border-radius: 2px; }}
 #CmdLineBadge {{
     color: {c('bg')}; background: {c('method')}; border-radius: 3px; padding: 0px 6px;
 }}

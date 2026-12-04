@@ -1,20 +1,18 @@
-"""'Running…' state while a command blocks the QGIS main thread.
+"""Busy signals while a command blocks the QGIS main thread.
 
 A command (QAction.trigger, a Processing dialog …) runs in the GUI thread, so
 while it works the event loop is stopped and nothing can be repainted or
-animated. What can still be done:
+animated. The command line writes a "running…" line before the command starts
+(see CommandLineDock.execute); on top of it this module gives:
 
-* paint the running state (label + busy bar) *before* the command starts
-  (a synchronous repaint), so the frozen window at least says what it is doing;
 * a wait cursor, set through the OS at once;
 * on Windows, the busy (indeterminate) progress on the QGIS taskbar button:
   Explorer draws and animates it, so it keeps moving while QGIS is frozen.
 
 A command that opens a modal dialog also does not return until the dialog is
-closed, but then the event loop runs (inside the dialog): the running state is
-put away while a modal window is up and comes back if the command goes on
-working after it was closed. If the command itself pumps events, the bar
-animates normally.
+closed, but then the event loop runs (inside the dialog): both are put away
+while a modal window is up and come back if the command goes on working after
+it was closed.
 
 The indicator does not belong to the dock: a command may unload the plugin
 (and delete the dock) while it runs, and the cursor and the taskbar must
@@ -23,7 +21,6 @@ still be restored afterwards.
 
 import sys
 
-from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QObject, Qt, QTimer
 from qgis.PyQt.QtWidgets import QApplication
 
@@ -31,13 +28,10 @@ from qgis.PyQt.QtWidgets import QApplication
 class BusyIndicator(QObject):
     POLL_MS = 150
 
-    def __init__(self, main_window, label, bar):
+    def __init__(self, main_window):
         super().__init__()  # no parent: it must outlive the dock, see above
-        self._label = label
-        self._bar = bar
         self._depth = 0
         self._shown = False
-        self._cursor = False
         self._taskbar = WinTaskbar(main_window)
         self._timer = QTimer(self)
         self._timer.setInterval(self.POLL_MS)
@@ -47,18 +41,17 @@ class BusyIndicator(QObject):
     def active(self):
         return self._depth > 0
 
-    def begin(self, title):
+    @property
+    def shown(self):
+        return self._shown
+
+    def begin(self):
         self._depth += 1
         if self._depth > 1:  # a command running a command: one indicator
             return
-        if self._alive(self._label):
-            fm = self._label.fontMetrics()
-            self._label.setText(fm.elidedText(title, Qt.TextElideMode.ElideRight,
-                                              self._label.maximumWidth() - 8))
-            self._label.setToolTip(title)
         QApplication.instance().focusChanged.connect(self._on_focus)
         self._timer.start()
-        self._apply(QApplication.activeModalWidget() is None, paint=True)
+        self._apply(QApplication.activeModalWidget() is None)
 
     def end(self):
         if self._depth == 0:
@@ -87,31 +80,15 @@ class BusyIndicator(QObject):
         if self._depth:
             self._apply(QApplication.activeModalWidget() is None)
 
-    def _apply(self, show, paint=False):
+    def _apply(self, show):
         if show == self._shown:
             return
         self._shown = show
-        for w in (self._label, self._bar):
-            if self._alive(w):
-                w.setVisible(show)
-        if show and not self._cursor:
+        if show:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            self._cursor = True
-        elif not show and self._cursor:
+        else:
             QApplication.restoreOverrideCursor()
-            self._cursor = False
         self._taskbar.set_busy(show)
-        if paint and show and self._alive(self._bar):
-            # The command is about to block the event loop: paint now, the
-            # frozen window then shows the running state instead of the line
-            # as it was before the command.
-            row = self._bar.parentWidget()
-            if row is not None:
-                row.repaint()
-
-    @staticmethod
-    def _alive(w):
-        return w is not None and not sip.isdeleted(w)
 
 
 class WinTaskbar:

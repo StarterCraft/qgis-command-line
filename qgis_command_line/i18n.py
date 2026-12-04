@@ -59,7 +59,7 @@ _RU = {
     "no results": "ничего не найдено",
     "Dialog": "Диалог",
     "Opened: {0}": "Открыто: {0}",
-    "Running: {0}": "Выполняется: {0}",
+    "running…": "выполняется…",
     "Command… . for space key suppress. ? searches QGIS. F1 help.":
         "Команда… . вначале — вставка пробела. ? — поиск QGIS. F1 — справка.",
     "Typing anywhere in the main window goes to the command line. QGIS shortcuts, text fields and dialogs keep their keys.":
