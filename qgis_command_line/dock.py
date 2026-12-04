@@ -6,14 +6,16 @@ import traceback
 
 from qgis.core import Qgis, QgsMessageLog
 from qgis.gui import QgsDockWidget
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QEvent, QRect, QRectF, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QRegion, QTextCursor
 from qgis.PyQt.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
-    QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget,
+    QPlainTextEdit, QProgressBar, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .aliases import layout_swap
+from .busy import BusyIndicator
 from .commands import KIND_LOCATOR, CommandUnavailable
 from .i18n import tr
 from .popup import Suggestion, SuggestionPopup
@@ -214,18 +216,32 @@ class CommandLineDock(QgsDockWidget):
         self.prompt = QLabel(tr("Command:"), row)
         self.prompt.setObjectName("CmdLinePrompt")
         self.input = CommandInput(self, row)
-        self.input.setPlaceholderText(tr("Type a command or alias: just start typing anywhere. ? searches QGIS. F1 help."))
+        self.input.setPlaceholderText(tr("Command… . for space key suppress. ? searches QGIS. F1 help."))
         self.status = QLabel(row)
         self.status.setObjectName("CmdLineStatus")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status.hide()
         self._status_text = ""
+        # running state: shown while a command blocks the main thread
+        self.busy_label = QLabel(row)
+        self.busy_label.setObjectName("CmdLineBusy")
+        self.busy_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.busy_label.hide()
+        self.busy_bar = QProgressBar(row)
+        self.busy_bar.setObjectName("CmdLineBusyBar")
+        self.busy_bar.setRange(0, 0)  # indeterminate
+        self.busy_bar.setTextVisible(False)
+        self.busy_bar.setFixedWidth(80)
+        self.busy_bar.hide()
         rl.addWidget(self.badge)
         rl.addWidget(self.prompt)
         rl.addWidget(self.input, 1)
         rl.addWidget(self.status)
+        rl.addWidget(self.busy_label)
+        rl.addWidget(self.busy_bar)
         lay.addWidget(row, 0)
         self.setWidget(root)
+        self.busy = BusyIndicator(iface.mainWindow(), self.busy_label, self.busy_bar)
 
         # light mode: mouse mask over the visible parts + hover emphasis
         self._hovered = False
@@ -256,7 +272,7 @@ class CommandLineDock(QgsDockWidget):
     # ------------------------------------------------------------------ look
     def apply_theme(self):
         self.theme.reload()
-        for w in (self.log, self.badge, self.prompt, self.input, self.popup, self.status):
+        for w in (self.log, self.badge, self.prompt, self.input, self.popup, self.status, self.busy_label):
             w.setFont(self.theme.font)
         self.root.setStyleSheet(self.theme.stylesheet(self.mode))
         self.popup.setStyleSheet(self.theme.stylesheet())
@@ -264,6 +280,8 @@ class CommandLineDock(QgsDockWidget):
         fm = QFontMetrics(self.theme.font)
         self.log.setMinimumHeight(fm.lineSpacing() * 2 + 6)
         self.input_row.setFixedHeight(fm.lineSpacing() + 10)
+        self.busy_bar.setFixedHeight(max(6, fm.lineSpacing() // 2))
+        self.busy_label.setMaximumWidth(max(80, fm.horizontalAdvance("M") * 28))
         self._show_status()
         if self.mode == "overlay":
             self._place_overlay()
@@ -647,6 +665,10 @@ class CommandLineDock(QgsDockWidget):
         if key == Qt.Key.Key_Space and not (mods & Qt.KeyboardModifier.ControlModifier):
             # Space is Enter, as in CAD. Exception: the QGIS search ("?…") needs
             # real spaces for its prefixes and coordinates ("?go 52.3 104.3").
+            # A leading "." turns Space into a plain space too, so a command can
+            # be searched by its title with spaces (".new memory layer").
+            if text.startswith("."):
+                return False
             if text.startswith("?"):
                 cur = self.popup.current() if popup_on and self._user_moved else None
                 if cur is not None:
@@ -738,15 +760,27 @@ class CommandLineDock(QgsDockWidget):
             self.last_command_id = cmd.id
             self.registry.usage.bump(cmd.id)
         self._executing = True
+        # The command runs in this (GUI) thread and may block it for long:
+        # show the running state first. `busy` is held here, it outlives the
+        # dock if the command unloads the plugin.
+        busy = self.busy
+        busy.begin(tr("Running: {0}", cmd.title))
         try:
             cmd.run()
         except CommandUnavailable:
-            self.error(tr("Command is unavailable right now: {0}", cmd.title))
+            if not sip.isdeleted(self):
+                self.error(tr("Command is unavailable right now: {0}", cmd.title))
         except Exception as ex:  # keep the line alive whatever a command does
-            self.error(f"{cmd.title}: {ex}")
             QgsMessageLog.logMessage(traceback.format_exc(), LOG_TAG, Qgis.MessageLevel.Critical)
+            if not sip.isdeleted(self):
+                self.error(f"{cmd.title}: {ex}")
         finally:
-            self._executing = False
+            busy.end()
+        # The command may have unloaded this plugin (Plugin Manager, a reloader):
+        # the dock is then already deleted, and must not be touched any more.
+        if sip.isdeleted(self):
+            return
+        self._executing = False
         self.command_executed.emit(cmd.id)
         QTimer.singleShot(0, self.keep_focus)
 
@@ -802,6 +836,7 @@ class CommandLineDock(QgsDockWidget):
             m.exec(global_pos)
 
     def shutdown(self):
+        self.busy.shutdown()
         self.set_mode("dock")
         self._refresh_timer.stop()
         self.popup.hide()

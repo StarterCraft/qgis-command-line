@@ -279,6 +279,17 @@ try:
     key(Qt.Key.Key_Space, " ", target=inp)
     check(inp.text() == "?dl ", "in QGIS search ('?') Space types a space: %r" % inp.text())
     key(Qt.Key.Key_Escape, target=inp); inp.clear()
+    # a leading '.' makes Space a plain space too; Enter then runs the match
+    inp.setFocus(); inp.setText(".zoom"); dock._on_edited(".zoom")
+    iface.canvas.setMapTool(iface.pan_tool)
+    key(Qt.Key.Key_Space, " ", target=inp)
+    check(inp.text() == ".zoom " and iface.canvas.mapTool() is iface.pan_tool,
+          "after '.' Space types a space: %r" % inp.text())
+    inp.insert("in"); dock._on_edited(inp.text()); dock.refresh()
+    key(Qt.Key.Key_Return, target=inp)
+    check(iface.canvas.mapTool() is iface.zoom_tool and inp.text() == "", "'.zoom in' + Enter runs Zoom In")
+    iface.canvas.setMapTool(iface.pan_tool)
+    key(Qt.Key.Key_Escape, target=inp); inp.clear()
 
     # --- alias editor/file order: by command, Latin before Cyrillic ---
     from qgis_command_line.aliases import pair_order
@@ -544,14 +555,74 @@ try:
     key(Qt.Key.Key_Return, target=inp)
     check(Demo.hits == ["rivers"], "Enter triggers locator result: %s" % Demo.hits)
 
+    # --- running state while a command blocks the main thread ---
+    from qgis_command_line.commands import Command, KIND_META
+    from qgis.PyQt.QtWidgets import QDialog
+    from qgis.PyQt.QtCore import QTimer
+    import time
+    seen = {}
+    def blocking():
+        seen["bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+        seen["label"] = dock.busy_label.text()
+        c = QApplication.overrideCursor()
+        seen["cursor"] = c is not None and c.shape() == Qt.CursorShape.WaitCursor
+        seen["taskbar"] = dock.busy._taskbar._busy
+        if os.environ.get("BUSY_SHOT"):
+            iface.mw.grab().save(os.environ["BUSY_SHOT"])
+    dock.execute(Command("test:block", "Long job", KIND_META, blocking))
+    check(seen.get("bar") and "Long job" in seen.get("label", ""), "running: busy bar + label shown during the command: %s" % seen)
+    check(seen.get("cursor") and seen.get("taskbar"), "running: wait cursor + taskbar busy during the command")
+    check(not dock.busy_bar.isVisibleTo(dock.input_row) and QApplication.overrideCursor() is None
+          and not dock.busy._taskbar._busy, "running state cleared after the command")
+    check(dock.busy_bar.minimum() == 0 and dock.busy_bar.maximum() == 0, "busy bar is indeterminate")
+
+    def modal_then_work():
+        dlg = QDialog(iface.mw); dlg.setModal(True)
+        def inside():
+            seen["modal_bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+            seen["modal_cursor"] = QApplication.overrideCursor()
+            dlg.accept()
+        def later():  # give the poll timer a chance inside the dialog's loop
+            QTimer.singleShot(dock.busy.POLL_MS + 100, inside)
+        QTimer.singleShot(0, later)
+        dlg.exec()
+        t0 = time.time()
+        while time.time() - t0 < 0.5:  # the command goes on working, pumping events
+            app.processEvents(); time.sleep(0.02)
+        seen["after_bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+    dock.execute(Command("test:modal", "Modal job", KIND_META, modal_then_work))
+    check(seen.get("modal_bar") is False and seen.get("modal_cursor") is None,
+          "running state hidden under a modal dialog (no wait cursor over it)")
+    check(seen.get("after_bar") is True, "running state back when the dialog closes and the command goes on")
+    check(QApplication.overrideCursor() is None, "no wait cursor left after a modal command")
+
+    def nested():
+        dock.execute(Command("test:inner", "Inner", KIND_META, lambda: None))
+        seen["nested_bar"] = dock.busy_bar.isVisibleTo(dock.input_row)
+    dock.execute(Command("test:outer", "Outer", KIND_META, nested))
+    check(seen.get("nested_bar") and QApplication.overrideCursor() is None, "command inside a command: one running state")
+    def boom():
+        raise RuntimeError("boom")
+    dock.execute(Command("test:boom", "Boom", KIND_META, boom))
+    check(QApplication.overrideCursor() is None and not dock.busy.active, "running state cleared after a failing command")
+
     # --- screenshot ---
     dock.log.clear(); dock.info(qgis_command_line.i18n.tr("HELP_TEXT").splitlines()[0])
     iface.zin.trigger(); app.processEvents()
     inp.setFocus(); inp.setText("zo"); dock._on_edited("zo"); dock.refresh(); app.processEvents()
     iface.mw.grab().save(SHOT) if SHOT else None
 
-    plugin.unload()
+    # unload from inside a running command, as Plugin Manager / a reloader does:
+    # the dock is deleted (deferred deletes flushed, as by a modal dialog's loop)
+    # before execute() returns, and execute() must not touch it afterwards
+    from qgis.PyQt import sip
+    def unload_now():
+        plugin.unload()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    dock.execute(Command("test:unload", "Unload", KIND_META, unload_now))
     app.processEvents()
+    check(sip.isdeleted(dock), "unload from a running command: dock deleted, no crash")
+    check(QApplication.overrideCursor() is None, "unload from a running command: wait cursor restored")
     check(iface.loc.isVisible(), "unload restores status-bar locator")
     check(not plugin.type_to_focus.enabled, "unload stops type-to-focus")
     check(not plugin.status_mirror and iface.sbar.findChildren(QLineEdit)[0].isVisibleTo(iface.sbar), "unload restores status message field")

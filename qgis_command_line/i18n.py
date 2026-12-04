@@ -59,8 +59,9 @@ _RU = {
     "no results": "ничего не найдено",
     "Dialog": "Диалог",
     "Opened: {0}": "Открыто: {0}",
-    "Type a command or alias: just start typing anywhere. ? searches QGIS. F1 help.":
-        "Введите команду или псевдоним: можно просто начать печатать где угодно. ? — поиск QGIS. F1 — справка.",
+    "Running: {0}": "Выполняется: {0}",
+    "Command… . for space key suppress. ? searches QGIS. F1 help.":
+        "Команда… . вначале — вставка пробела. ? — поиск QGIS. F1 — справка.",
     "Typing anywhere in the main window goes to the command line. QGIS shortcuts, text fields and dialogs keep their keys.":
         "Набор текста в любом месте главного окна попадает в командную строку. Сочетания клавиш QGIS, текстовые поля и диалоги сохраняют свои клавиши.",
     "Settings…": "Настройки…",
@@ -78,6 +79,7 @@ _RU = {
         "               (сочетания клавиш QGIS, текстовые поля и диалоги — в приоритете)\n"
         "  Enter        выполнить: точный псевдоним или выбранную подсказку\n"
         "  Пробел       то же, что Enter (в поиске «?» — обычный пробел)\n"
+        "  .текст       точка в начале: Пробел вводит пробел (.временный слой)\n"
         "  Enter/Пробел на пустой строке — повторить последнюю команду\n"
         "  Пробелы в названиях можно не набирать: временныйслой = временный слой\n"
         "  ↑ ↓          подсказки / история ввода\n"
@@ -97,6 +99,7 @@ _EN = {
         "               (QGIS shortcuts, text fields and dialogs come first)\n"
         "  Enter        run: exact alias or the highlighted suggestion\n"
         "  Space        same as Enter (in the '?' search: a plain space)\n"
+        "  .text        leading dot: Space types a space (.new memory layer)\n"
         "  Enter/Space on empty input — repeat the last command\n"
         "  Spaces in names are optional: newmemorylayer = new memory layer\n"
         "  Up Down      suggestions / input history\n"
