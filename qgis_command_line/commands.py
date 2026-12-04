@@ -208,6 +208,7 @@ class CommandRegistry:
         self._built_at = 0.0
         self._dirty = True
         self._page_filter = None  # -> clone of QGIS' "optionpages" locator filter
+        self.listeners = []  # callables(commands) run after each rebuild
         reg = QgsApplication.processingRegistry()
         for sig in ("providerAdded", "providerRemoved", "algorithmsLoaded"):
             if hasattr(reg, sig):
@@ -234,6 +235,11 @@ class CommandRegistry:
         self._commands = cmds
         self._built_at = time.time()
         self._dirty = False
+        for fn in list(self.listeners):
+            try:
+                fn(list(cmds.values()))
+            except Exception:
+                pass
         return len(cmds)
 
     def _collect_actions(self):

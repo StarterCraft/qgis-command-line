@@ -24,9 +24,11 @@ _RU = {
     "By command": "по командам",
     "By alias": "по псевдонимам",
     "Sort:": "Сортировка:",
-    "Change alias {0} (→ {1})": "Изменить псевдоним {0} (→ {1})",
-    "Create alias {0}…": "Создать псевдоним {0}…",
-    "Create an alias for “{0}”  ({1})…": "Создать псевдоним для «{0}»  ({1})…",
+    "Enter: change the command of {0} (now {1})": "Enter — изменить команду псевдонима {0} (сейчас: {1})",
+    "Enter: create alias {0}": "Enter — создать псевдоним {0}",
+    "Commands without an alias are at the bottom: type an alias in the first column":
+        "Команды без псевдонима — внизу таблицы: впишите псевдоним в первый столбец",
+    "Type an alias for this command": "Впишите псевдоним для этой команды",
     "Add": "Добавить",
     "Remove": "Удалить",
     "Open file": "Открыть файл",
@@ -68,6 +70,8 @@ _RU = {
     "Display": "Отображение",
     "Show notifications in the command line": "Показывать уведомления в командной строке",
     "Show status bar messages in the command line": "Показывать сообщения статус-бара в командной строке",
+    "Project opened": "Открыт проект",
+    "Log commands started from menus, toolbars and shortcuts": "Записывать в историю команды, запущенные из меню, панелей и сочетаниями клавиш",
     "HELP_TEXT": (
         "Командная строка QGIS (бета)\n"
         "  просто печатайте — набор в главном окне попадает сюда\n"

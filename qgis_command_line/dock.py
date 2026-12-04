@@ -1,6 +1,7 @@
 """The command line panel: history log + prompt + input, CAD style."""
 
 import html
+import time
 import traceback
 
 from qgis.core import Qgis, QgsMessageLog
@@ -172,6 +173,9 @@ class CommandLineDock(QgsDockWidget):
         self._user_moved = False
         self._executing = False
         self._activity = ("idle", "")
+        self._last_echo = ("", 0.0)
+        self._last_tool_echo = ("", 0.0)
+        self.echo_enabled = True
 
         self.mode = "dock"
         self._last_plain = None
@@ -497,8 +501,37 @@ class CommandLineDock(QgsDockWidget):
 
     def on_tool_changed(self, name, is_idle):
         self.set_activity("idle" if is_idle else "tool", name)
-        if not self._executing and not is_idle and name:
+        echoed = self._last_echo[0] == name and time.monotonic() - self._last_echo[1] < 1.0
+        if not self._executing and not is_idle and name and not echoed:
             self._append([("» ", "comment"), (name, "comment")])
+            self._last_tool_echo = (name, time.monotonic())
+
+    def echo_command(self, cid, title):
+        """A command started from the QGIS interface (menu, toolbar, shortcut)."""
+        if self._executing or not self.echo_enabled:
+            return
+        aliases = self.registry.ordered_aliases(cid)
+        # QGIS' own handler of a map tool action runs first, so the tool change
+        # is already logged: replace that line with this richer one.
+        name, at = self._last_tool_echo
+        if name == title and time.monotonic() - at < 1.0 and self._last_plain == "» " + title:
+            self._remove_last_line()
+            self._last_plain = None
+            self._last_tool_echo = ("", 0.0)
+        parts = [("» ", "comment"), (title, "comment")]
+        if aliases:
+            parts.append(("   " + aliases[0], "keyword"))  # the alias, as a hint
+        self._append(parts)
+        self._last_echo = (title, time.monotonic())
+
+    def echo_event(self, label, name, detail=""):
+        """Something the interface did that is not a command (a project opened)."""
+        if not self.echo_enabled:
+            return
+        parts = [("» ", "comment"), (label + ": ", "comment"), (name, "fg")]
+        if detail and detail != name:
+            parts.append(("   " + detail, "comment"))
+        self._append(parts)
 
     # ----------------------------------------------------------- focusing
     def activate(self, text=""):
@@ -722,7 +755,11 @@ class CommandLineDock(QgsDockWidget):
         if state == "tool":
             # cancel the running tool; the focus stays here, as after any command
             self._append([("*", "error"), (tr("Cancelled"), "error"), ("*  " + name, "comment")])
-            self.iface.actionPan().trigger()
+            self._executing = True  # not an interface command: don't echo Pan
+            try:
+                self.iface.actionPan().trigger()
+            finally:
+                self._executing = False
             self.input.setFocus()
         else:
             # nothing to cancel: Esc is the keyboard way out, to the map

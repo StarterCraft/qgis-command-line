@@ -85,6 +85,13 @@ hidden message field, so they stay on the right. The progress bar and the backgr
 indicator (project and layer loading) stretch over the freed space while something runs. Identical consecutive log lines
 are grouped as `line  ×N`. Every interception can be switched off in Settings.
 
+**Commands from the interface.** A command started from a menu, a toolbar or a shortcut is echoed
+into the log as `» Zoom Full   ZE`, with its alias as a hint, as in CAD. A command run from the
+line is logged once, not echoed again. Opening a project is reported however it was opened
+(recent list, `Ctrl+O`, a dropped `.qgs`): `» Project opened: Irkutsk   D:/…/Irkutsk.qgs`.
+Things that are not `QAction`s are not reported: double-clicking an algorithm in the Processing
+toolbox, dropping a layer on the map, the Browser panel. Switch it off in Settings.
+
 ## Aliases
 
 Stored as a plain text file in the profile: `<profile>/command_line/aliases.txt`,
@@ -111,10 +118,12 @@ Command ids:
 The alias editor (`ALIASES`):
 
 - **Search** filters by alias, command id or command name, also in the wrong keyboard layout.
-  Under the field it offers what to do next, and `Enter` runs the first offer:
-  - the text is an existing alias → *Change alias X*, which edits its command;
-  - the text could be a new alias → *Create alias X…*;
-  - the best-matching command has no alias yet → *Create an alias for “Command”…*.
+  `Enter` in the search field acts on the typed text as an alias: an existing alias opens its
+  command cell for a change, a new one is created (`ЖЖЖ` → a row `ЖЖЖ` with the cursor in the
+  command cell). A hint under the field says which it will be.
+- **Commands without an alias** that match the search appear at the bottom of the table as dimmed
+  rows (up to 12). Type an alias into the first column of one or several of them; filled rows
+  become ordinary aliases, untouched ones are not saved.
 - **Enter or Tab** after typing an alias moves to that row's command cell.
 - **Sort** by command (default), so all aliases of one command (`P`, `PAN`, `ПАН`) sit together,
   Latin first, or by alias. Clicking a column header switches too. The file is always written
@@ -195,7 +204,7 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
 & "C:\Program Files\QGIS 4.2.3\bin\python-qgis.bat" tests\smoke_test.py shot.png
 ```
 
-This runs the plugin in an offscreen `QgsApplication` with a fake `iface`. About 95 checks cover the registry, ranking, alias ordering by script, type-to-focus
+This runs the plugin in an offscreen `QgsApplication` with a fake `iface`. About 120 checks cover the registry, ranking, alias ordering by script, type-to-focus
 (shortcut priority, text fields, closed line), Space = Enter, the current-command badge, the status bar
-takeover, message bar and status interception, grouping, overlay mode (mask, wheel, history auto-hide, toggle), `?` locator mode, the
+takeover, message bar and status interception, interface command echo, grouping, overlay mode (mask, wheel, history auto-hide, toggle), `?` locator mode, the
 alias editor, and unload.

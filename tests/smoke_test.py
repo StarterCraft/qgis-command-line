@@ -189,6 +189,32 @@ try:
     key(Qt.Key.Key_Return, target=inp)
     check("QQQZZZ" in dock.log.toPlainText(), "unknown command logged")
 
+    # commands started from the interface are echoed (with the alias as a hint)
+    plugin.registry.ensure_fresh()
+    iface.opts.trigger(); app.processEvents()
+    last = dock.log.toPlainText().splitlines()[-1]
+    check("Options" in last and "OP" in last, "menu command echoed with its alias: %r" % last)
+    before = len(dock.log.toPlainText().splitlines())
+    inp.setFocus(); inp.setText("OP"); dock._on_edited("OP"); key(Qt.Key.Key_Return, target=inp)
+    new = dock.log.toPlainText().splitlines()[before:]
+    check(len(new) == 1 and "Options" in new[0], "a command run from the line is logged once: %s" % new)
+    iface.canvas.setMapTool(iface.pan_tool); app.processEvents()
+    before = len(dock.log.toPlainText().splitlines())
+    iface.zin.trigger(); app.processEvents()
+    new = dock.log.toPlainText().splitlines()[before - 1:]
+    check(sum("Zoom In" in l for l in new) == 1, "toolbar map tool echoed once, not twice: %s" % new)
+    iface.canvas.setMapTool(iface.pan_tool); app.processEvents()
+    # opening a project is reported whatever opened it
+    import tempfile
+    from qgis.core import QgsProject
+    qgs = os.path.join(tempfile.mkdtemp(), "echo_probe.qgs")
+    QgsProject.instance().write(qgs)
+    QgsProject.instance().read(qgs); app.processEvents()
+    last = dock.log.toPlainText().splitlines()[-1]
+    check("echo_probe" in last and qgs.replace("\\", "/") in last.replace("\\", "/"),
+          "opened project reported: %r" % last)
+    QgsProject.instance().clear()
+
     # takeover
     check(not iface.loc.isVisible(), "status-bar locator hidden")
     from qgis_command_line.locator_bridge import find_locator_widget
@@ -294,31 +320,41 @@ try:
     vis = [d3._rows()[r] for r in range(t.rowCount()) if not t.isRowHidden(r)]
     check(vis and all(c == "mActionZoomIn" for _a, c in vis), "search filters rows: %s" % vis)
     d3.search.setText("ZI")
-    check(d3.offers()[0][0] == "edit" and d3._rows()[d3.offers()[0][1]][0] == "ZI", "typed alias ZI: offer to change it")
+    act = d3.enter_action()
+    check(act and act[0] == "edit" and d3._rows()[act[1]][0] == "ZI", "Enter on an existing alias ZI: change it")
     d3.search.setText("ЯШ")
-    check(d3.offers() and d3.offers()[0][0] == "edit", "alias in the wrong layout is found too")
-    d3.search.setText("ЯШ"); d3.search.setFocus(); QTest.keyClick(d3.search, Qt.Key.Key_Return); app.processEvents()
+    check(d3.enter_action() and d3.enter_action()[0] == "edit", "alias in the wrong layout is found too")
+    d3.search.setFocus(); QTest.keyClick(d3.search, Qt.Key.Key_Return); app.processEvents()
     check(editing() and t.currentColumn() == 1 and t.item(t.currentRow(), 0).text() == "ZI",
-          "Enter in the search runs the offer: edit ZI's command")
+          "Enter in the search opens ZI's command")
     esc()
     check(d3.isVisible(), "Enter in the search doesn't close the dialog")
     d3.search.setText("буф")
-    check(d3._offer_cmd is None or "buffer" in d3._offer_cmd, "no junk command offer for 'буф': %s" % d3._offer_cmd)
+    check(all("intersect" not in c for c in d3.candidates()), "no junk candidates for 'буф': %s" % d3.candidates())
     r = plugin.registry.search("буф")
     check(all("intersect" not in c.id for _s, c, _a in r), "'буф' doesn't match junk via the ',ea' layout swap")
-    d3.search.setText("NEWAL")
-    check(("create", "NEWAL") in d3.offers(), "new alias: offer to create it: %s" % d3.offers())
-    d3._do_offer_alias(); app.processEvents()
-    check(t.item(t.currentRow(), 0).text() == "NEWAL" and t.currentColumn() == 1 and editing(), "created NEWAL, editing its command")
+    d3.search.setText("newal"); d3.search.setFocus()
+    check(d3.enter_action() == ("create", "NEWAL") and "NEWAL" in d3.hint.text(), "hint: Enter creates NEWAL")
+    QTest.keyClick(d3.search, Qt.Key.Key_Return); app.processEvents()
+    check(t.item(t.currentRow(), 0).text() == "NEWAL" and t.currentColumn() == 1 and editing(), "Enter created NEWAL, editing its command")
     esc()
-    d3.search.setText("refresh")  # matches the id cli:refresh (the title is localized)
-    check(d3._offer_cmd == "cli:refresh", "command without alias: offer to create one: %s" % d3._offer_cmd)
-    d3._do_offer_cmd(); app.processEvents()
-    r = t.currentRow()
-    QTest.keyClicks(QApplication.focusWidget(), "rb"); QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return); app.processEvents()
-    check(t.item(r, 0).text() == "RB" and t.item(r, 1).text() == "cli:refresh", "alias RB created for Rebuild command list")
-    esc()
-    check(("RB", "cli:refresh") in d3.pairs() and all(a and c for a, c in d3.pairs()), "pairs keep complete rows only")
+    # matching commands without an alias are rows at the bottom; several can get an alias
+    d3.search.setText("cli:")
+    cands = d3.candidates()
+    check("cli:refresh" in cands and "cli:aliasfile" in cands and "cli:help" not in cands,
+          "commands without an alias listed as rows: %s" % cands)
+    rows_c = [r for r in range(t.rowCount()) if d3._is_candidate(r)]
+    check(rows_c and rows_c == list(range(t.rowCount() - len(rows_c), t.rowCount())), "candidates at the bottom")
+    for cid, al in (("cli:refresh", "rb"), ("cli:aliasfile", "af")):
+        r = next(r for r in range(t.rowCount()) if d3._is_candidate(r) and d3._rows()[r][1] == cid)
+        d3._edit_cell(r, 0); app.processEvents()
+        QTest.keyClicks(QApplication.focusWidget(), al); QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+        app.processEvents(); esc()
+        check(t.item(r, 0).text() == al.upper() and not d3._is_candidate(r), "alias %s set on the %s row" % (al.upper(), cid))
+    check({("RB", "cli:refresh"), ("AF", "cli:aliasfile")} <= set(d3.pairs()) and all(a and c for a, c in d3.pairs()),
+          "both new aliases saved; untouched candidates are not")
+    d3.search.setText("zoom")
+    check("cli:refresh" not in d3.candidates() and ("RB", "cli:refresh") in d3._rows(), "filled candidates stay as rows")
     d3.search.clear()
     d3.sort.setCurrentIndex(d3.sort.findData("alias")); app.processEvents()
     rows = [p for p in d3._rows() if p[0] and p[1]]

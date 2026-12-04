@@ -13,6 +13,7 @@ DEFAULTS = {
     "hide_statusbar_search": True,
     "intercept_messages": True,
     "mirror_status": True,
+    "echo_ui_commands": True,
 }
 
 
@@ -42,6 +43,7 @@ class SettingsDialog(QDialog):
             ("hide_statusbar_search", tr("Hide search bar from status bar")),
             ("intercept_messages", tr("Show notifications in the command line")),
             ("mirror_status", tr("Show status bar messages in the command line")),
+            ("echo_ui_commands", tr("Log commands started from menus, toolbars and shortcuts")),
         ):
             c = QCheckBox(label)
             c.setChecked(get(key))

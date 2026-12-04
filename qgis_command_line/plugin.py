@@ -2,7 +2,7 @@
 
 import os
 
-from qgis.PyQt.QtCore import Qt, QUrl
+from qgis.PyQt.QtCore import Qt, QTimer, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QMenu
 
@@ -14,7 +14,7 @@ from .dock import CommandLineDock
 from .i18n import tr
 from . import settings
 from .integration import (
-    ActivityTracker, MessageBarInterceptor, StatusBarTakeover, StatusMessageMirror, TypeToFocus,
+    ActionEcho, ActivityTracker, MessageBarInterceptor, StatusBarTakeover, StatusMessageMirror, TypeToFocus,
 )
 from .settings import SettingsDialog
 from .locator_bridge import LocatorBridge
@@ -46,6 +46,7 @@ class CommandLinePlugin:
 
         self.tracker = ActivityTracker(iface, self.dock, mw)
         self.type_to_focus = TypeToFocus(iface, self.dock, mw)
+        self.echo = ActionEcho(self.registry, self.dock, mw)
         self.takeover = StatusBarTakeover(iface, mw)
 
         # Menu-only action: there are no focus keys, typing anywhere goes to the line.
@@ -72,10 +73,13 @@ class CommandLinePlugin:
         self.apply_settings()
         # Plugins loaded after us may add actions/filters: refresh once QGIS is ready.
         iface.initializationCompleted.connect(self._on_init_completed)
+        # build the registry soon, so that interface commands are echoed from the start
+        QTimer.singleShot(0, self.registry.ensure_fresh)
 
     def _on_init_completed(self):
         self.registry.invalidate()
         self.locator.invalidate()
+        self.registry.ensure_fresh()
         if settings.get("hide_statusbar_search"):
             self.takeover.restore()
             self.takeover.apply()
@@ -99,6 +103,7 @@ class CommandLinePlugin:
             self.status_mirror.shutdown()
             self.status_mirror = None
 
+        self.dock.echo_enabled = settings.get("echo_ui_commands")
         self.dock.set_mode(settings.get("display_mode"))
 
     def edit_settings(self):
@@ -145,6 +150,7 @@ class CommandLinePlugin:
         self.messages = self.status_mirror = None
         self.takeover.restore()
         self.type_to_focus.shutdown()
+        self.echo.shutdown()
         self.tracker.shutdown()
         self.locator.shutdown()
         self.iface.pluginMenu().removeAction(self.menu.menuAction())

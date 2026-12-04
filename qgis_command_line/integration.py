@@ -8,8 +8,13 @@ from qgis.PyQt.QtCore import QEvent, QObject, Qt, QTimer
 from qgis.PyQt.QtGui import QKeyEvent, QKeySequence
 from qgis.PyQt.QtWidgets import QAbstractItemView, QApplication, QLineEdit, QProgressBar, QSizePolicy, QWidget
 
-from .commands import clean_text, split_camel
+from functools import partial
+
+from qgis.core import QgsProject
+
+from .commands import KIND_ACTION, clean_text, split_camel
 from .compat import QShortcut
+from .i18n import tr
 from .locator_bridge import find_locator_widget, sip
 
 
@@ -82,6 +87,69 @@ class ActivityTracker(QObject):
             QApplication.instance().focusChanged.disconnect(self._on_focus)
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------------------
+# commands run from the QGIS interface are echoed in the log
+# ---------------------------------------------------------------------------
+class ActionEcho(QObject):
+    """Every QAction the registry knows (menus, toolbars, drop-downs, the
+    shortcuts manager) reports its `triggered` to the command line, so a
+    command started from the interface shows up in the history, like in CAD,
+    with its alias as a hint. Commands run from the line itself are logged
+    by the line and not echoed twice.
+
+    Opening a project is reported from QgsProject itself, whatever opened it
+    (recent list, Ctrl+O, a dropped file): QGIS rebuilds the recent projects
+    menu while loading, deleting the action before its `triggered` reaches us.
+
+    Not covered: other things that are not QActions (double-clicking an
+    algorithm in the Processing toolbox, dropping a layer on the map, the
+    browser panel)."""
+
+    def __init__(self, registry, dock, parent=None):
+        super().__init__(parent)
+        self.registry = registry
+        self.dock = dock
+        self.hooked = {}  # id(action) -> (action, slot)
+        registry.listeners.append(self.hook)
+        self.project = QgsProject.instance()
+        self.project.readProject.connect(self._project_read)
+
+    def _project_read(self, *_args):
+        p = self.project
+        self.dock.echo_event(tr("Project opened"), p.baseName() or p.title(), p.fileName())
+
+    def hook(self, commands):
+        for c in commands:
+            a = c.payload
+            if c.kind != KIND_ACTION or a is None or id(a) in self.hooked:
+                continue
+            slot = partial(self._fired, c.id, c.title)
+            try:
+                a.triggered.connect(slot)
+            except (RuntimeError, TypeError):
+                continue
+            self.hooked[id(a)] = (a, slot)
+
+    def _fired(self, cid, title, *_args):
+        self.dock.echo_command(cid, title)
+
+    def shutdown(self):
+        try:
+            self.registry.listeners.remove(self.hook)
+        except ValueError:
+            pass
+        try:
+            self.project.readProject.disconnect(self._project_read)
+        except (RuntimeError, TypeError):
+            pass
+        for a, slot in self.hooked.values():
+            try:
+                a.triggered.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self.hooked = {}
 
 
 # ---------------------------------------------------------------------------
