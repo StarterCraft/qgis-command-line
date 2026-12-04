@@ -131,15 +131,14 @@ try:
         QApplication.sendEvent(target, ev)
         app.processEvents()
 
-    # '/' on canvas focuses the line
+    # typing on the canvas goes to the line, with the typed letter
     iface.canvas.setFocus(); app.processEvents()
-    key(Qt.Key.Key_Slash, "/", target=iface.canvas)
-    check(inp.hasFocus(), "'/' on the canvas focuses the command line")
-    check(inp.text() == "", "'/' itself is not typed into the line")
+    key(Qt.Key.Key_Z, "z", target=iface.canvas)
+    check(inp.hasFocus(), "typing on the canvas focuses the command line")
+    check(inp.text() == "z", "the typed letter lands in the line: %r" % inp.text())
 
     # type ZI + space -> runs zoom tool (alias ZI)
-    for ch in "zi":
-        key(getattr(Qt.Key, "Key_" + ch.upper()), ch, target=inp)
+    key(Qt.Key.Key_I, "i", target=inp)
     dock.refresh(); app.processEvents()
     check(dock.popup.isVisible(), "popup visible while typing")
     key(Qt.Key.Key_Space, " ", target=inp)
@@ -147,12 +146,22 @@ try:
     check(iface.canvas.mapTool() is iface.zoom_tool, "ZI + Space activates Zoom In tool")
     check(dock.badge.text() == "Zoom In", "badge shows current tool: " + dock.badge.text())
     check(dock.badge.property("state") == "tool", "badge state tool")
+    check(inp.hasFocus(), "after a command the focus stays in the line")
+    iface.canvas.setMapTool(iface.pan_tool)
+    inp.setFocus(); inp.setText("ЯШ"); dock._on_edited("ЯШ")  # ZI typed in the Russian layout
+    key(Qt.Key.Key_Return, target=inp)
+    last = dock.log.toPlainText().splitlines()[-1]
+    check(iface.canvas.mapTool() is iface.zoom_tool and "ZI" in last and "ЯШ" not in last,
+          "wrong-layout alias logged as the real alias: %r" % last)
 
     # Esc on empty line cancels -> pan
     inp.setFocus(); app.processEvents()
     key(Qt.Key.Key_Escape, target=inp)
     check(iface.canvas.mapTool() is iface.pan_tool, "Esc on empty line cancels tool back to Pan")
     check(dock.badge.property("state") == "idle", "badge idle after cancel")
+    check(inp.hasFocus(), "Esc cancelling a tool keeps the focus in the line")
+    key(Qt.Key.Key_Escape, target=inp)
+    check(iface.canvas.hasFocus(), "Esc with nothing to cancel goes to the map")
 
     # repeat last with Enter on empty
     inp.setFocus(); app.processEvents()
@@ -182,8 +191,6 @@ try:
 
     # takeover
     check(not iface.loc.isVisible(), "status-bar locator hidden")
-    keys = [sc.key().toString() for sc in plugin.focus_keys.shortcuts]
-    check(set(keys) == {"/", "\\", "Ctrl+K"}, "default focus keys: %s" % keys)
     from qgis_command_line.locator_bridge import find_locator_widget
     check(find_locator_widget(iface) is not None, "locator widget found")
 
@@ -316,26 +323,34 @@ try:
     iface.mw.statusBar().clearMessage(); app.processEvents()
     check(not dock.status.isVisible(), "status cleared")
 
-    # --- (6/7) focus keys anywhere: '\' on canvas, '/' as shortcut, '/' still types in text fields ---
+    # --- type-to-focus policy ---
     from qgis.PyQt.QtTest import QTest
+    from qgis.PyQt.QtGui import QShortcut, QKeySequence
     iface.mw.activateWindow(); QTest.qWaitForWindowActive(iface.mw, 2000)
-    iface.canvas.setFocus(); app.processEvents()
-    key(Qt.Key.Key_Backslash, "\\", target=iface.canvas)
-    check(inp.hasFocus(), "'\\' on the canvas focuses the command line")
-    iface.ltv.setFocus(); app.processEvents()
-    QTest.keyClick(iface.ltv, Qt.Key.Key_Slash); app.processEvents()
-    check(inp.hasFocus(), "'/' in the layer tree focuses the command line")
-    iface.text_field.setFocus(); app.processEvents()
-    QTest.keyClick(iface.text_field, Qt.Key.Key_Slash, Qt.KeyboardModifier.NoModifier); app.processEvents()
-    check(iface.text_field.text() == "/" and not inp.hasFocus(), "'/' still types into text fields")
+    def type_on(w, k, text, mods=Qt.KeyboardModifier.NoModifier):
+        inp.clear(); w.setFocus(); app.processEvents()
+        QTest.keyClick(w, k, mods); app.processEvents()
+    type_on(iface.ltv, Qt.Key.Key_B, "b")
+    check(inp.hasFocus() and inp.text() == "b", "typing in the layer tree goes to the line: %r" % inp.text())
+    type_on(iface.canvas, Qt.Key.Key_Slash, "/")
+    check(inp.hasFocus() and inp.text() == "/", "any printable key counts, '/' too")
+    iface.text_field.clear()
+    type_on(iface.text_field, Qt.Key.Key_Slash, "/")
+    check(iface.text_field.text() == "/" and not inp.hasFocus(), "text fields keep their keys")
+    type_on(iface.canvas, Qt.Key.Key_C, "c", Qt.KeyboardModifier.ControlModifier)
+    check(not inp.hasFocus(), "Ctrl+letter is not text")
+    hits = []
+    sc = QShortcut(QKeySequence("Q"), iface.mw); sc.activated.connect(lambda: hits.append(1))
+    type_on(iface.canvas, Qt.Key.Key_Q, "q")
+    check(hits == [1] and not inp.hasFocus() and inp.text() == "", "a single-letter shortcut wins over the line")
+    sc.setParent(None)
+    type_on(iface.canvas, Qt.Key.Key_Space, " ")
+    check(not inp.hasFocus(), "Space on the map stays with the map")
+    dock.hide(); app.processEvents()
+    type_on(iface.canvas, Qt.Key.Key_X, "x")
+    check(not dock.isVisible() and not inp.hasFocus(), "a closed command line stays closed")
+    dock.show(); app.processEvents()
     from qgis_command_line import settings as cl_settings
-    cl_settings.set_focus_keys(["F9", "Ctrl+Shift+Space"])
-    plugin.apply_settings()
-    check([sc.key().toString() for sc in plugin.focus_keys.shortcuts] == ["F9", "Ctrl+Shift+Space"], "several custom focus keys")
-    iface.ltv.setFocus(); app.processEvents()
-    QTest.keyClick(iface.ltv, Qt.Key.Key_F9); app.processEvents()
-    check(inp.hasFocus(), "custom key F9 focuses the command line")
-    cl_settings.set_focus_keys(cl_settings.DEFAULT_KEYS); plugin.apply_settings()
 
     # --- (12) light overlay mode ---
     cl_settings.put("display_mode", "overlay"); plugin.apply_settings(); app.processEvents()
@@ -374,6 +389,23 @@ try:
     check(not dock.log.emphasis, "leaving removes the emphasis")
     dock.activate(); app.processEvents()
     check(inp.hasFocus() and dock.log.emphasis, "overlay: activate focuses the input and emphasizes history")
+    # history hides 7 s after the focus leaves, comes back with it
+    iface.canvas.setFocus(); app.processEvents(); app.processEvents()
+    check(dock._history_timer.isActive() and dock._history_timer.interval() == 7000, "focus left: 7 s countdown runs")
+    dock._history_timer.stop(); dock._hide_history(); dock._update_mask()
+    check(dock.log.isHidden() and dock.root.mask().boundingRect().height() <= dock.input_row.height() + 1,
+          "history hidden, only the input row remains")
+    dock.info("new message while away")
+    check(dock.log.isVisible() and dock._history_timer.isActive(), "a new message shows the history for a while")
+    dock._hide_history()
+    dock.activate(); app.processEvents()
+    check(dock.log.isVisible() and not dock._history_timer.isActive(), "focus back: history back")
+    # the panel toggle (View > Panels, a command) closes and reopens the floating line
+    tva = dock.toggleViewAction()
+    tva.trigger(); app.processEvents()
+    check(not dock.root.isVisible() and not dock.isVisible(), "toggle closes the light line (panel stays hidden)")
+    tva.trigger(); app.processEvents()
+    check(dock.root.isVisible() and not dock.isVisible() and inp.hasFocus(), "toggle reopens it and focuses it")
     if SHOT:
         dock.clear_log()
         for line in ("» ZI      Zoom In   mActionZoomIn", "i Rendering finished", "✔ Algorithm finished", "» ZE      Zoom Full"):
@@ -423,7 +455,7 @@ try:
     plugin.unload()
     app.processEvents()
     check(iface.loc.isVisible(), "unload restores status-bar locator")
-    check(not plugin.focus_keys.shortcuts, "unload removes focus keys")
+    check(not plugin.type_to_focus.enabled, "unload stops type-to-focus")
     check(not plugin.status_mirror and iface.sbar.findChildren(QLineEdit)[0].isVisibleTo(iface.sbar), "unload restores status message field")
 except Exception:
     traceback.print_exc()
