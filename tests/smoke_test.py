@@ -15,9 +15,9 @@ app.initQgis()
 from qgis.analysis import QgsNativeAlgorithms
 QgsApplication.processingRegistry().addProvider(QgsNativeAlgorithms())
 
-from qgis.PyQt.QtCore import Qt, QEvent, pyqtSignal, QObject
+from qgis.PyQt.QtCore import Qt, QEvent, QPoint, QPointF, pyqtSignal, QObject
 from qgis.PyQt.QtGui import QKeyEvent, QAction
-from qgis.PyQt.QtWidgets import QMainWindow, QMenu, QToolBar, QApplication, QStatusBar, QDockWidget, QTreeView, QLineEdit, QWidget, QVBoxLayout
+from qgis.PyQt.QtWidgets import QMainWindow, QMenu, QToolBar, QApplication, QStatusBar, QDockWidget, QTreeView, QLineEdit, QWidget, QVBoxLayout, QProgressBar, QLabel
 from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom, QgsLocatorWidget, QgsMessageBar, QgsStatusBar
 from qgis.core import Qgis
 
@@ -41,6 +41,10 @@ class FakeIface(QObject):
         self.mw.statusBar().addPermanentWidget(self.sbar, 10)
         self.loc = QgsLocatorWidget(self.mw)
         self.sbar.addPermanentWidget(self.loc)
+        self.progress = QProgressBar(self.sbar); self.progress.setObjectName("mProgressBar"); self.progress.setMaximumWidth(100)
+        self.sbar.addPermanentWidget(self.progress, 1)
+        self.coords = QLabel("12.3 45.6", self.sbar)
+        self.sbar.addPermanentWidget(self.coords, 0, QgsStatusBar.Anchor.AnchorRight)
         ltd = QDockWidget("Layers", self.mw)
         self.ltv = QTreeView(ltd)
         ltd.setWidget(self.ltv)
@@ -230,6 +234,34 @@ try:
     check(iface.canvas.mapTool() is iface.zoom_tool, "Space runs the suggestion chosen with arrows")
     iface.canvas.setMapTool(iface.pan_tool)
 
+    # --- Space is Enter; spaces in names are optional ---
+    inp.setFocus(); inp.setText("options"); dock._on_edited("options"); dock.refresh()
+    iface.opened.clear()
+    key(Qt.Key.Key_Space, " ", target=inp)
+    check(iface.opened == ["options"] and inp.text() == "", "Space = Enter: 'options' + Space runs the top suggestion")
+    for q in ("zoomin", ".zoom in", "zoom-in"):
+        r = plugin.registry.search(q)
+        check(r and r[0][1].id == "mActionZoomIn", "%r finds Zoom In: %s" % (q, [c.id for _s, c, _a in r[:3]]))
+    inp.setFocus(); inp.setText("?dl"); dock._on_edited("?dl")
+    key(Qt.Key.Key_Space, " ", target=inp)
+    check(inp.text() == "?dl ", "in QGIS search ('?') Space types a space: %r" % inp.text())
+    key(Qt.Key.Key_Escape, target=inp); inp.clear()
+
+    # --- alias editor/file order: by command, Latin before Cyrillic ---
+    from qgis_command_line.aliases import pair_order
+    pairs = sorted([("ZI", "mActionZoomIn"), ("ПАН", "mActionPan"), ("PAN", "mActionPan"), ("P", "mActionPan")], key=pair_order)
+    check([a for a, _c in pairs] == ["P", "PAN", "ПАН", "ZI"], "aliases sorted by command: %s" % pairs)
+    plugin.aliases.assign("ПАН", "mActionPan"); plugin.aliases.assign("P", "mActionPan")
+    d2 = AliasDialog(plugin.registry, plugin.aliases, plugin.theme, iface.mw)
+    rows = [(d2.table.item(r, 0).text(), d2.table.item(r, 1).text()) for r in range(d2.table.rowCount())]
+    check(rows == sorted(rows, key=pair_order), "alias table sorted by command")
+    i_pan = [a for a, c in rows if c == "mActionPan"]
+    j = [a for a, _c in rows].index(i_pan[0])
+    check([a for a, _c in rows[j:j + len(i_pan)]] == i_pan and "ПАН" in i_pan, "PAN and ПАН are next to each other: %s" % i_pan)
+    with open(plugin.aliases.path, encoding="utf-8") as f:
+        body = [l.split() for l in f if l.strip() and not l.startswith((";", "#"))]
+    check([tuple(b) for b in body] == sorted([tuple(b) for b in body], key=pair_order), "aliases file sorted by command")
+
     # --- (4/5) alias order follows the language of the query ---
     plugin.aliases.assign("VIEW", "mActionZoomIn")
     plugin.aliases.assign("ВИД", "mActionZoomIn")
@@ -270,6 +302,17 @@ try:
     app.processEvents()
     check(dock.status.isVisible() and "Rendering" in dock.status.toolTip(), "status message shown in the command line")
     check(plugin.status_mirror.edit.isHidden(), "status bar message field hidden")
+    sm = plugin.status_mirror
+    lay = iface.sbar.layout()
+    check(sm.spacer is not None and lay.indexOf(sm.spacer) >= 0, "spacer takes the message field's place")
+    iface.mw.show(); iface.progress.show()
+    for _ in range(3): app.processEvents()
+    lay.activate(); app.processEvents()
+    check(iface.progress.width() > 300, "progress bar stretched: %d px" % iface.progress.width())
+    check(iface.coords.geometry().right() > iface.sbar.width() - 60, "right widgets stay on the right")
+    iface.progress.hide(); app.processEvents()
+    check(iface.coords.geometry().right() > iface.sbar.width() - 60 and sm.spacer.width() > 300,
+          "without progress bar the spacer keeps them right-aligned")
     iface.mw.statusBar().clearMessage(); app.processEvents()
     check(not dock.status.isVisible(), "status cleared")
 
@@ -300,14 +343,50 @@ try:
     check(not dock.isVisible(), "overlay: dock hidden")
     g = dock.root.geometry()
     check(g.bottom() <= iface.canvas.height() and g.width() > 100, "overlay placed at bottom of canvas: %s" % (g.getRect(),))
-    check(dock.history.fade and dock.history.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents), "overlay history fades and lets mouse through")
+    check(dock.log.overlay, "overlay: log in light mode")
+    dock.clear_log(); dock.info("overlay history line 1"); dock.info("✔ line 2"); app.processEvents()
+    dock._update_mask()
+    rects = dock.log.line_rects()
+    vp = dock.log.viewport()
+    check(len(rects) == 2 and abs(rects[-1].bottom() - vp.height()) <= 8,
+          "history fills bottom-up: %s in %d" % ([r.getRect() for r in rects], vp.height()))
+    mask = dock.root.mask()
+    far = dock.root.rect().topRight() + QPoint(-5, 5)
+    on_line = vp.mapTo(dock.root, rects[-1].center())
+    check(not mask.isEmpty() and not mask.contains(far) and mask.contains(on_line)
+          and mask.contains(dock.input_row.geometry().center()),
+          "mask: lines and input take the mouse, the rest goes to the map")
+    canvas_hit = iface.canvas.childAt(dock.root.mapTo(iface.canvas, far))
+    check(canvas_hit is iface.canvas.viewport(), "click beside the history reaches the map: %s" % canvas_hit)
+    for i in range(20): dock.info("scroll line %d" % i)
+    sb = dock.log.verticalScrollBar(); before = sb.value()
+    from qgis.PyQt.QtGui import QWheelEvent
+    pos = QPointF(vp.rect().center())
+    we = QWheelEvent(pos, QPointF(vp.mapToGlobal(vp.rect().center())), QPoint(0, 0), QPoint(0, 120),
+                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(vp, we)
+    check(sb.value() < before, "wheel scrolls the history in light mode (%d -> %d)" % (before, sb.value()))
+    iface.canvas.setFocus(); app.processEvents()
+    check(not dock.log.emphasis, "history not emphasized when idle")
+    QApplication.sendEvent(dock.root, QEvent(QEvent.Type.Enter))
+    check(dock.log.emphasis, "hover emphasizes the history")
+    QApplication.sendEvent(dock.root, QEvent(QEvent.Type.Leave))
+    check(not dock.log.emphasis, "leaving removes the emphasis")
     dock.activate(); app.processEvents()
-    check(inp.hasFocus(), "overlay: activate focuses the input")
+    check(inp.hasFocus() and dock.log.emphasis, "overlay: activate focuses the input and emphasizes history")
     if SHOT:
-        dock.info("overlay history line 1"); dock.info("overlay history line 2")
+        dock.clear_log()
+        for line in ("» ZI      Zoom In   mActionZoomIn", "i Rendering finished", "✔ Algorithm finished", "» ZE      Zoom Full"):
+            dock.info(line)
+        iface.canvas.setFocus(); app.processEvents()
         iface.mw.grab().save(SHOT.replace(".png", "_overlay.png"))
+        dock.activate(); app.processEvents()
+        iface.mw.grab().save(SHOT.replace(".png", "_overlay_focus.png"))
     cl_settings.put("display_mode", "dock"); plugin.apply_settings(); app.processEvents()
     check(dock.widget() is dock.root and dock.isVisible(), "back to dock mode")
+    check(dock.root.mask().isEmpty() and not dock.log.overlay, "dock mode: no mask")
+    dock.clear_log(); dock.info("one line"); app.processEvents()
+    check(dock.log._top_margin > 0, "dock mode fills bottom-up too (top margin %d)" % dock.log._top_margin)
 
     # --- '?' locator mode with a python filter (exercises clone + async) ---
     from qgis.core import QgsLocatorFilter, QgsLocatorResult

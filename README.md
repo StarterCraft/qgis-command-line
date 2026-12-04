@@ -22,8 +22,12 @@ Two display modes (*Plugins ▸ Command Line ▸ Settings…*):
 
 - **Panel (classic):** a regular dock widget.
 - **Over the map (light):** the line floats at the bottom of the map canvas. Only the input row
-  has a solid fill. The last few history lines sit on a semi-transparent gradient that fades
-  into the map, and they let mouse clicks through to the canvas.
+  has a solid box. Each history line gets a background only behind its text, like subtitles, and
+  older lines are more transparent. While the line is hovered or focused, all lines become nearly
+  opaque. The mouse wheel scrolls the history over the lines, and everywhere else (beside and
+  between the lines) clicks, drags and the wheel reach the map.
+
+History fills bottom-up in both modes: the newest line is always next to the input.
 
 Target: QGIS 4.x (Qt6). Written to also run on QGIS 3.40+ (Qt5), which has not been tested.
 Developed and smoke-tested against QGIS 4.2.3.
@@ -42,8 +46,7 @@ Then enable **Command Line** in *Plugins ▸ Manage and Install Plugins ▸ Inst
 | Key | Action |
 |---|---|
 | `/` `\` `Ctrl+K` | focus the command line from anywhere in the main window. The keys are configurable in Settings; you can set several |
-| `Enter` | run the exact alias, or the highlighted suggestion |
-| `Space` | run an exact alias (`ZE␣`), like in CAD, or the suggestion picked with `↑` `↓` |
+| `Enter` / `Space` | run the exact alias, or the highlighted suggestion. Space is Enter, like in CAD; only in the `?` search does it type a space |
 | `Enter` / `Space` on empty input | repeat the last command |
 | `↑` `↓` `PgUp` `PgDn` | move through suggestions; `↑` on empty input shows recent commands |
 | `Tab` | complete the highlighted suggestion's alias |
@@ -55,7 +58,9 @@ Then enable **Command Line** in *Plugins ▸ Manage and Install Plugins ▸ Inst
 Meta commands: `ALIASES` (alias editor), `HELP`, `CLS`. Everything else is in
 *Plugins ▸ Command Line*.
 
-Typing in the wrong keyboard layout is forgiven: `ИГА` is understood as `BUF`.
+Typing in the wrong keyboard layout is forgiven: `ИГА` is understood as `BUF`. Since Space runs the
+command, spaces and punctuation in names are optional: `временныйслой`, `.временный слой` and
+`временный слой` all find *Создать временный слой*.
 
 When a command has several aliases, the list shows the one that best matches what you typed. A
 Cyrillic query shows the Russian alias (`ВИД`), and a Latin query, or Cyrillic typed in the wrong
@@ -69,7 +74,9 @@ colour a QGIS search result.
 go into the command-line log with a glyph (`i ✔ ⚠ ✖`) and no longer pop up over the map. Items
 that carry their own widgets (progress bars, buttons) stay in the message bar. Status-bar texts
 ("Rendering map…", "Running algorithm…") appear at the right of the input row. Coordinates,
-scale, rotation, CRS and the progress bar stay in the status bar. Identical consecutive log lines
+scale, rotation, CRS and the progress bar stay in the status bar. A spacer takes the place of the
+hidden message field, so they stay on the right, and the progress bar stretches over the freed
+space while something runs. Identical consecutive log lines
 are grouped as `line  ×N`. Every interception can be switched off in Settings.
 
 ## Aliases
@@ -95,7 +102,8 @@ Command ids:
 | `page:<title>` | any settings page found by the QGIS search, as shown in the list (localized!) |
 | `cli:<name>` | command line meta commands |
 
-Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship with the plugin
+The editor sorts aliases by command, in the table and in the file it writes, so all aliases of
+one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship with the plugin
 (`qgis_command_line/default_aliases.txt`); *Reset to defaults* is in the editor.
 
 ## Design decisions (alpha)
@@ -116,7 +124,7 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
    `QgsMapCanvas.mapToolSet`, and modal dialogs from `QApplication.activeModalWidget()`. Processing
    dialogs are non-modal, so they never show up there, as specified. Pan counts as "idle".
    Tool changes made from toolbars are also echoed into the log, like AutoCAD does.
-5. **CAD ergonomics.** Space = Enter for aliases, empty Enter repeats, Esc cancels down to Pan,
+5. **CAD ergonomics.** Space = Enter, empty Enter repeats, Esc cancels down to Pan,
    focus goes back to the map after a command (so the tool gets keyboard input), and MRU plus
    frequency boost the ranking.
 6. **Looks like a code editor.** Font and all colors are taken from QGIS' *Code Editor* color
@@ -141,6 +149,12 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
 11. **Status text is transient, notifications are history.** A status message is shown in a label,
     not appended to the log. Rendering alone would otherwise flood the log. Notifications are events,
     so they go to the log.
+12. **Light mode is a masked widget.** `QWidget.setMask()` with the input row plus the line
+    rectangles: Qt then neither paints nor takes mouse events outside them, so the map works
+    around the history without forwarding events by hand.
+13. **Progress bar stretch.** QgsStatusBar adds its widgets with an alignment, and an aligned
+    layout item never grows past its size hint. To stretch the progress bar, the plugin clears
+    that alignment as well as raising its maximum width and stretch.
 
 ## Known limitations / ideas
 

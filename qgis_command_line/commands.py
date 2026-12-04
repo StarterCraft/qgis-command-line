@@ -61,6 +61,7 @@ class Command:
     __slots__ = (
         "id", "title", "kind", "context", "icon", "shortcut", "hidden",
         "_run", "_enabled", "n_title", "n_words", "n_initials", "n_id", "n_id_words", "n_ctx",
+        "n_tails",
         "payload",
     )
 
@@ -79,6 +80,9 @@ class Command:
         self.n_title = norm(title)
         self.n_words = _WORD.findall(self.n_title)
         self.n_initials = "".join(w[0] for w in self.n_words)
+        # the title without spaces, starting at each word: "временныйслой" finds
+        # "Новый временный слой" (Space runs the command, so it can't be typed)
+        self.n_tails = ["".join(self.n_words[i:]) for i in range(len(self.n_words))]
         self.n_id = norm(cid)
         self.n_id_words = norm(split_camel(cid))
         self.n_ctx = norm(context)
@@ -119,6 +123,10 @@ def score_token(t, c):
             return 700 - min(i, 10) * 10
     if len(t) >= 2 and c.n_initials.startswith(t):
         return 650
+    if len(t) >= 4:
+        for i, tail in enumerate(c.n_tails):
+            if tail.startswith(t):
+                return 680 - min(i, 10) * 10
     if c.n_id == t or c.n_id.split(":")[-1] == t:
         return 640
     compact_id = c.n_id_words.replace(" ", "")
@@ -405,7 +413,8 @@ class CommandRegistry:
 
         best = {}
         for vi, q in enumerate(variants):
-            tokens = [t for t in norm(q).split() if t]
+            # words only: spaces and punctuation don't matter (".временный слой")
+            tokens = _WORD.findall(norm(q))
             if not tokens:
                 continue
             penalty = 0 if vi == 0 else 150

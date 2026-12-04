@@ -47,6 +47,13 @@ def parse(text):
     return out
 
 
+def pair_order(pair):
+    """Sort key for (ALIAS, command id): by command, so that all aliases of one
+    command (PAN, ПАН) sit together; Latin aliases before Cyrillic ones."""
+    alias, cid = pair
+    return (cid.casefold(), bool(re.search("[А-ЯЁ]", alias)), len(alias), alias)
+
+
 class AliasStore:
     def __init__(self):
         self.path = user_file()
@@ -74,7 +81,7 @@ class AliasStore:
                     else:
                         break
         width = max([len(a) for a in self._aliases] + [6]) + 2
-        body = [f"{a.ljust(width)}{c}" for a, c in sorted(self._aliases.items())]
+        body = [f"{a.ljust(width)}{c}" for a, c in sorted(self._aliases.items(), key=pair_order)]
         with open(self.path, "w", encoding="utf-8") as f:
             f.write("\n".join(header + body) + "\n")
 

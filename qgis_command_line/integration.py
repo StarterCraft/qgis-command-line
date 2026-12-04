@@ -7,7 +7,7 @@ import html as _html
 
 from qgis.PyQt.QtCore import QEvent, QObject, Qt, QTimer
 from qgis.PyQt.QtGui import QKeySequence
-from qgis.PyQt.QtWidgets import QApplication, QLineEdit
+from qgis.PyQt.QtWidgets import QApplication, QLineEdit, QProgressBar, QSizePolicy, QWidget
 
 from .commands import clean_text, split_camel
 from .compat import QShortcut
@@ -306,21 +306,53 @@ class StatusMessageMirror(QObject):
     field and show its text in the command line; coordinates, scale, progress bar
     etc. stay in the status bar."""
 
+    PROGRESS_STRETCH = 100
+
     def __init__(self, iface, dock, parent=None):
         super().__init__(parent)
         self.dock = dock
         self.edit = None
+        self.spacer = None
+        self.progress = None
         sb = iface.statusBarIface()
         if sb is None:
             return
         edits = sb.findChildren(QLineEdit, "", Qt.FindChildOption.FindDirectChildrenOnly)
         if not edits:
             return
+        self.sb = sb
         self.edit = edits[0]
         self.was_visible = not self.edit.isHidden()
         self.edit.textChanged.connect(self._changed)
         self.edit.hide()
+        self._fill_gap()
         self._changed(self.edit.text())
+
+    def _fill_gap(self):
+        """The message field had all the stretch. Without it the remaining widgets
+        spread over the whole bar, so an empty spacer takes its place (coordinates,
+        scale etc. stay on the right) and the progress bar, normally capped at
+        100 px, grows over that gap while something is running."""
+        lay = self.sb.layout()
+        if lay is None or not hasattr(lay, "insertWidget"):
+            return
+        idx = lay.indexOf(self.edit)
+        self.spacer = QWidget(self.sb)
+        self.spacer.setObjectName("CmdLineStatusSpacer")
+        self.spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        lay.insertWidget(idx + 1 if idx >= 0 else 0, self.spacer, 1)
+        self.progress = self.sb.findChild(QProgressBar, "mProgressBar")
+        if self.progress is not None:
+            pidx = lay.indexOf(self.progress)
+            if pidx < 0:
+                self.progress = None
+                return
+            self._progress_state = (self.progress.maximumWidth(), lay.stretch(pidx), lay.itemAt(pidx).alignment())
+            self.progress.setMaximumWidth(16777215)
+            lay.setStretch(pidx, self.PROGRESS_STRETCH)
+            # QgsStatusBar adds widgets with an alignment, and an aligned layout
+            # item never grows past its size hint, whatever the stretch.
+            lay.setAlignment(self.progress, Qt.AlignmentFlag(0))
 
     def _changed(self, text):
         self.dock.set_status(text)
@@ -330,6 +362,20 @@ class StatusMessageMirror(QObject):
             return
         try:
             self.edit.textChanged.disconnect(self._changed)
+            if self.spacer is not None:
+                self.sb.layout().removeWidget(self.spacer)
+                self.spacer.setParent(None)
+                self.spacer.deleteLater()
+                self.spacer = None
+            if self.progress is not None:
+                maxw, stretch, align = self._progress_state
+                self.progress.setMaximumWidth(maxw)
+                lay = self.sb.layout()
+                pidx = lay.indexOf(self.progress)
+                if pidx >= 0:
+                    lay.setStretch(pidx, stretch)
+                    lay.setAlignment(self.progress, align)
+                self.progress = None
             if self.was_visible:
                 self.edit.show()
         except RuntimeError:

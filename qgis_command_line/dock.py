@@ -5,8 +5,8 @@ import traceback
 
 from qgis.core import Qgis, QgsMessageLog, QgsSettings
 from qgis.gui import QgsDockWidget
-from qgis.PyQt.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from qgis.PyQt.QtGui import QColor, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QTextCursor
+from qgis.PyQt.QtCore import QEvent, QRect, QRectF, Qt, QTimer, pyqtSignal
+from qgis.PyQt.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QRegion, QTextCursor
 from qgis.PyQt.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
     QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget,
@@ -49,37 +49,111 @@ class CommandInput(QLineEdit):
         self.controller.on_focus_in()
 
 
-class HistoryFrame(QWidget):
-    """Holds the log. In the light (overlay) mode it paints a translucent
-    background that fades out towards the top, so the map shows through."""
+class LogView(QPlainTextEdit):
+    """The history log.
+
+    * Fills bottom-up, like a CAD command line: while the lines don't fill the
+      view, an empty top margin pushes them down to the input.
+    * In the light (overlay) mode the background is painted only behind the text
+      of each line, subtitle-like: older lines are more transparent, and all of
+      them get nearly opaque while the command line is hovered or focused.
+      ``line_rects()`` is also used as the mouse mask, so the map stays
+      clickable between and beside the lines.
+    """
+
+    layout_changed = pyqtSignal()
+    PAD_X = 6
+    ALPHA_NEWEST, ALPHA_OLDEST, ALPHA_STEP, ALPHA_EMPHASIS = 0.82, 0.38, 0.09, 0.95
 
     def __init__(self, theme, parent=None):
         super().__init__(parent)
-        self.setObjectName("CmdLineHistory")
         self.theme = theme
-        self.fade = False
+        self.overlay = False
+        self.emphasis = False
+        self._top_margin = -1
+        self.textChanged.connect(self._contents_changed)
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self.layout_changed.emit())
 
-    def set_fade(self, on):
-        self.fade = on
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, on)
-        self.update()
+    def set_overlay(self, on):
+        self.overlay = on
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff if on else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._contents_changed()
+
+    def set_emphasis(self, on):
+        if on != self.emphasis:
+            self.emphasis = on
+            self.viewport().update()
+
+    # -- bottom-up filling --------------------------------------------------
+    def _contents_changed(self):
+        self._update_top_margin()
+        self.layout_changed.emit()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._update_top_margin()
+        self.layout_changed.emit()
+
+    def _update_top_margin(self):
+        avail = self.contentsRect().height()
+        doc = self.document()
+        need = 2 * doc.documentMargin()
+        block = doc.lastBlock()
+        while block.isValid() and need < avail:
+            need += self.blockBoundingRect(block).height()
+            block = block.previous()
+        top = max(0, int(avail - need))
+        if top != self._top_margin:
+            self._top_margin = top
+            self.setViewportMargins(0, top, 0, 0)
+            sb = self.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    # -- light mode --------------------------------------------------------
+    def line_rects(self):
+        """Background rectangles of the visible non-empty lines, top to bottom,
+        in viewport coordinates."""
+        out = []
+        vp_h = self.viewport().height()
+        offset = self.contentOffset()
+        block = self.firstVisibleBlock()
+        while block.isValid():
+            geo = self.blockBoundingGeometry(block).translated(offset)
+            if geo.top() > vp_h:
+                break
+            if block.isVisible() and geo.bottom() >= 0 and block.text().strip():
+                cur = QTextCursor(block)
+                x0 = self.cursorRect(cur).left()
+                cur.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+                x1 = self.cursorRect(cur).right()
+                out.append(QRect(int(x0) - self.PAD_X, int(geo.top()),
+                                 int(x1 - x0) + 2 * self.PAD_X, int(geo.height())))
+            block = block.next()
+        return out
 
     def paintEvent(self, e):
-        if not self.fade:
-            return
-        p = QPainter(self)
-        g = QLinearGradient(0, 0, 0, self.height())
-        top = QColor(self.theme.c["bg"])
-        top.setAlphaF(0.0)
-        mid = QColor(self.theme.c["bg"])
-        mid.setAlphaF(0.55)
-        bottom = QColor(self.theme.c["bg"])
-        bottom.setAlphaF(0.85)
-        g.setColorAt(0.0, top)
-        g.setColorAt(0.55, mid)
-        g.setColorAt(1.0, bottom)
-        p.fillRect(self.rect(), g)
-        p.end()
+        if self.overlay:
+            rects = self.line_rects()
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            n = len(rects)
+            for i, r in enumerate(rects):
+                if self.emphasis:
+                    a = self.ALPHA_EMPHASIS
+                else:
+                    a = max(self.ALPHA_OLDEST, self.ALPHA_NEWEST - (n - 1 - i) * self.ALPHA_STEP)
+                col = QColor(self.theme.c["bg"])
+                col.setAlphaF(a)
+                p.setBrush(col)
+                p.drawRoundedRect(QRectF(r), 3, 3)
+            p.end()
+        super().paintEvent(e)
+
+    def wheelEvent(self, e):
+        super().wheelEvent(e)
+        e.accept()  # at the ends of the history, don't zoom the map underneath
 
 
 class CommandLineDock(QgsDockWidget):
@@ -110,10 +184,11 @@ class CommandLineDock(QgsDockWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        self.history = HistoryFrame(theme, root)
+        self.history = QWidget(root)
+        self.history.setObjectName("CmdLineHistory")
         hl = QVBoxLayout(self.history)
         hl.setContentsMargins(0, 0, 0, 0)
-        self.log = QPlainTextEdit(self.history)
+        self.log = LogView(theme, self.history)
         self.log.setObjectName("CmdLineLog")
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
@@ -146,6 +221,14 @@ class CommandLineDock(QgsDockWidget):
         rl.addWidget(self.status)
         lay.addWidget(row, 0)
         self.setWidget(root)
+
+        # light mode: mouse mask over the visible parts + hover emphasis
+        self._hovered = False
+        self._mask_timer = QTimer(self)
+        self._mask_timer.setSingleShot(True)
+        self._mask_timer.timeout.connect(self._update_mask)
+        self.log.layout_changed.connect(lambda: self._mask_timer.start(0))
+        root.installEventFilter(self)
 
         self.popup = SuggestionPopup(theme, iface.mainWindow())
         self.popup.activated_item.connect(lambda it: self.execute(it.command))
@@ -193,13 +276,15 @@ class CommandLineDock(QgsDockWidget):
             self.setWidget(self._placeholder)
             self.root.setParent(canvas)
             canvas.installEventFilter(self)
-            self.history.set_fade(True)
+            self.log.set_overlay(True)
             self.toggleViewAction().setVisible(False)
             self.hide()
             self.root.show()
         else:
             canvas.removeEventFilter(self)
-            self.history.set_fade(False)
+            self.log.set_overlay(False)
+            self._hovered = False
+            self.root.clearMask()
             self.setWidget(self.root)
             if self._placeholder is not None:
                 self._placeholder.deleteLater()
@@ -217,10 +302,32 @@ class CommandLineDock(QgsDockWidget):
         w = max(200, canvas.width() - 2 * m)
         self.root.setGeometry(m, max(0, canvas.height() - h - m), w, h)
         self.root.raise_()
+        self._mask_timer.start(0)
+
+    def _update_mask(self):
+        """Light mode: the root only exists (for painting and for the mouse)
+        where something is drawn: the input row and the text of the history
+        lines. Everywhere else clicks, drags and the wheel reach the map."""
+        if self.mode != "overlay":
+            return
+        region = QRegion(self.input_row.geometry())
+        vp = self.log.viewport()
+        origin = vp.mapTo(self.root, vp.rect().topLeft())
+        clip = QRect(origin, vp.size())
+        for r in self.log.line_rects():
+            region = region.united(QRegion(r.translated(origin).intersected(clip)))
+        self.root.setMask(region)
+
+    def _update_emphasis(self):
+        self.log.set_emphasis(self.mode == "overlay" and (self._hovered or self.input.hasFocus()))
 
     def eventFilter(self, obj, ev):
-        if self.mode == "overlay" and obj is self.iface.mapCanvas() and ev.type() == QEvent.Type.Resize:
+        t = ev.type()
+        if self.mode == "overlay" and obj is self.iface.mapCanvas() and t == QEvent.Type.Resize:
             self._place_overlay()
+        elif obj is self.root and t in (QEvent.Type.Enter, QEvent.Type.Leave):
+            self._hovered = t == QEvent.Type.Enter
+            self._update_emphasis()
         return super().eventFilter(obj, ev)
 
     # ------------------------------------------------------------- logging
@@ -349,9 +456,11 @@ class CommandLineDock(QgsDockWidget):
 
     def on_focus_in(self):
         self.registry.ensure_fresh()
+        self._update_emphasis()
 
     def on_focus_out(self):
         QTimer.singleShot(0, self._maybe_hide_popup)
+        self._update_emphasis()
 
     def _maybe_hide_popup(self):
         if not self.input.hasFocus():
@@ -428,18 +537,16 @@ class CommandLineDock(QgsDockWidget):
             self.submit()
             return True
         if key == Qt.Key.Key_Space and not (mods & Qt.KeyboardModifier.ControlModifier):
-            # A suggestion chosen with the arrow keys is applied by Space as well.
-            cur = self.popup.current() if popup_on and self._user_moved else None
-            if cur is not None:
-                self.execute(cur.command, typed=None if text.startswith("?") else text)
-                return True
-            if not text.strip():
-                self.repeat_last()
-                return True
-            if " " not in text and not text.startswith("?") and self.aliases.lookup(text):
-                self.submit(prefer_alias=True)
-                return True
-            return False
+            # Space is Enter, as in CAD. Exception: the QGIS search ("?…") needs
+            # real spaces for its prefixes and coordinates ("?go 52.3 104.3").
+            if text.startswith("?"):
+                cur = self.popup.current() if popup_on and self._user_moved else None
+                if cur is not None:
+                    self.execute(cur.command, typed=None)
+                    return True
+                return False
+            self.submit()
+            return True
         if key == Qt.Key.Key_Escape:
             if popup_on:
                 self.hide_popup()

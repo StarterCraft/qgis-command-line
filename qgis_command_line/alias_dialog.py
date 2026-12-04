@@ -7,6 +7,7 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox, QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from .aliases import pair_order
 from .i18n import tr
 
 
@@ -70,7 +71,7 @@ class AliasDialog(QDialog):
     def _fill(self, pairs):
         self.table.blockSignals(True)
         self.table.setRowCount(0)
-        for alias, cid in sorted(pairs):
+        for alias, cid in sorted(pairs, key=pair_order):
             self._append_row(alias, cid)
         self.table.blockSignals(False)
 
