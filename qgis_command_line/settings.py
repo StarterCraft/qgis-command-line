@@ -14,6 +14,8 @@ DEFAULTS = {
     "intercept_messages": True,
     "mirror_status": True,
     "echo_ui_commands": True,
+    "log_scroll_left": True,
+    "log_wrap": False,
 }
 
 
@@ -30,7 +32,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Command Line Settings"))
-        self.resize(460, 220)
+        self.resize(460, 260)
 
         self.mode = QComboBox()
         self.mode.addItem(tr("Panel (classic)"), "dock")
@@ -44,6 +46,8 @@ class SettingsDialog(QDialog):
             ("intercept_messages", tr("Show notifications in the command line")),
             ("mirror_status", tr("Show status bar messages in the command line")),
             ("echo_ui_commands", tr("Log commands started from menus, toolbars and shortcuts")),
+            ("log_scroll_left", tr("Scroll the history back to the left on a new message")),
+            ("log_wrap", tr("Wrap long lines in the history")),
         ):
             c = QCheckBox(label)
             c.setChecked(get(key))

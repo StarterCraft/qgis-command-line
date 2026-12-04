@@ -461,6 +461,27 @@ try:
     dock.show(); app.processEvents()
     from qgis_command_line import settings as cl_settings
 
+    # --- (13) history: scroll back to the left, optional line wrap ---
+    dock.clear_log(); dock.info("x" * 400); app.processEvents()
+    hsb = dock.log.horizontalScrollBar()
+    hsb.setValue(hsb.maximum()); check(hsb.value() > 0, "long line scrolls horizontally")
+    dock.info("short"); app.processEvents()
+    check(hsb.value() == 0, "a new message scrolls the history to the left")
+    dock.scroll_left_on_message = False
+    hsb.setValue(hsb.maximum()); dock.info("short 2"); app.processEvents()
+    check(hsb.value() > 0, "scroll-left can be turned off")
+    dock.scroll_left_on_message = True
+    dock.info("a  b"); app.processEvents()
+    check(dock.log.document().lastBlock().text().replace(" ", " ") == "a  b", "runs of spaces are kept")
+    cl_settings.put("log_wrap", True); plugin.apply_settings(); app.processEvents()
+    dock.info(" ".join(["word%d" % i for i in range(80)])); app.processEvents()
+    lay = dock.log.document().lastBlock().layout()
+    check(lay.lineCount() > 1 and hsb.maximum() == 0, "wrap: a long line takes several lines (%d)" % lay.lineCount())
+    check(all(lay.lineAt(i).textLength() > 0 and not lay.lineAt(i).textLength() < 4 for i in range(lay.lineCount())),
+          "wrap: breaks between words")
+    cl_settings.put("log_wrap", False); plugin.apply_settings(); app.processEvents()
+    check(dock.log.document().lastBlock().layout().lineCount() == 1, "wrap off again")
+
     # --- (12) light overlay mode ---
     cl_settings.put("display_mode", "overlay"); plugin.apply_settings(); app.processEvents()
     check(dock.root.parentWidget() is iface.canvas and dock.root.isVisible(), "overlay: line lives over the map")
@@ -474,8 +495,21 @@ try:
     vp = dock.log.viewport()
     check(len(rects) == 2 and abs(rects[-1].bottom() - vp.height()) <= 8,
           "history fills bottom-up: %s in %d" % ([r.getRect() for r in rects], vp.height()))
+    from qgis.PyQt.QtGui import QTextCursor as _TC
+    _x0 = dock.log.cursorRect(_TC(dock.log.document().lastBlock())).left()
+    check(abs(rects[-1].left() + dock.log.PAD_X - _x0) <= 2, "overlay rect starts at the text: %d vs %d"
+          % (rects[-1].left() + dock.log.PAD_X, _x0))
+    cl_settings.put("log_wrap", True); plugin.apply_settings()
+    dock.clear_log(); dock.info(" ".join(["word%d" % i for i in range(40)])); app.processEvents()
+    n_lines = dock.log.document().lastBlock().layout().lineCount()
+    wr = dock.log.line_rects()
+    check(n_lines > 1 and len(wr) == n_lines and all(r.width() < dock.log.viewport().width() + 2 * dock.log.PAD_X for r in wr),
+          "overlay: one rect per wrapped line: %d lines, %s" % (n_lines, [r.getRect() for r in wr]))
+    cl_settings.put("log_wrap", False); plugin.apply_settings()
+    dock.clear_log(); dock.info("overlay history line 1"); dock.info("✔ line 2"); app.processEvents()
+    dock._update_mask()
     mask = dock.root.mask()
-    far = dock.root.rect().topRight() + QPoint(-5, 5)
+    far =dock.root.rect().topRight() + QPoint(-5, 5)
     on_line = vp.mapTo(dock.root, rects[-1].center())
     check(not mask.isEmpty() and not mask.contains(far) and mask.contains(on_line)
           and mask.contains(dock.input_row.geometry().center()),

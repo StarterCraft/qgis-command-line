@@ -1,6 +1,7 @@
 """The command line panel: history log + prompt + input, CAD style."""
 
 import html
+import re
 import time
 import traceback
 
@@ -84,6 +85,12 @@ class LogView(QPlainTextEdit):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff if on else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._contents_changed()
 
+    def set_wrap(self, on):
+        mode = QPlainTextEdit.LineWrapMode.WidgetWidth if on else QPlainTextEdit.LineWrapMode.NoWrap
+        if self.lineWrapMode() != mode:
+            self.setLineWrapMode(mode)
+            self._contents_changed()
+
     def set_emphasis(self, on):
         if on != self.emphasis:
             self.emphasis = on
@@ -127,12 +134,16 @@ class LogView(QPlainTextEdit):
             if geo.top() > vp_h:
                 break
             if block.isVisible() and geo.bottom() >= 0 and block.text().strip():
-                cur = QTextCursor(block)
-                x0 = self.cursorRect(cur).left()
-                cur.movePosition(QTextCursor.MoveOperation.EndOfBlock)
-                x1 = self.cursorRect(cur).right()
-                out.append(QRect(int(x0) - self.PAD_X, int(geo.top()),
-                                 int(x1 - x0) + 2 * self.PAD_X, int(geo.height())))
+                layout = block.layout()  # one rectangle per line, wrapped lines included
+                n = layout.lineCount()
+                for i in range(n):
+                    r = layout.lineAt(i).naturalTextRect().translated(geo.topLeft() + layout.position())
+                    top = geo.top() if i == 0 else r.top()
+                    bottom = geo.bottom() if i == n - 1 else r.bottom()  # the block's padding too
+                    if r.width() <= 0 or bottom < 0 or top > vp_h:
+                        continue
+                    out.append(QRect(int(r.left()) - self.PAD_X, int(top),
+                                     int(r.width()) + 2 * self.PAD_X, int(bottom - top)))
             block = block.next()
         return out
 
@@ -178,6 +189,7 @@ class CommandLineDock(QgsDockWidget):
         self._last_echo = ("", 0.0)
         self._last_tool_echo = ("", 0.0)
         self.echo_enabled = True
+        self.scroll_left_on_message = True
 
         self.mode = "dock"
         self._last_plain = None
@@ -216,7 +228,7 @@ class CommandLineDock(QgsDockWidget):
         self.prompt = QLabel(tr("Command:"), row)
         self.prompt.setObjectName("CmdLinePrompt")
         self.input = CommandInput(self, row)
-        self.input.setPlaceholderText(tr("Command… . for space key suppress. ? searches QGIS. F1 help."))
+        self.input.setPlaceholderText(tr("Type in… . for space key suppress. ? searches QGIS. F1 help."))
         self.status = QLabel(row)
         self.status.setObjectName("CmdLineStatus")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -407,12 +419,28 @@ class CommandLineDock(QgsDockWidget):
         self.log.appendHtml(self._html(parts))
         sb = self.log.verticalScrollBar()
         sb.setValue(sb.maximum())
+        self._scroll_left()
         self._show_history()
+
+    def _scroll_left(self):
+        if self.scroll_left_on_message:
+            self.log.horizontalScrollBar().setValue(0)
+
+    def set_log_wrap(self, on):
+        self.log.set_wrap(on)
+        if self.mode == "overlay":
+            self._mask_timer.start(0)
+
+    # Spaces are kept as typed (non-breaking), but the last one of each run stays
+    # an ordinary space, so that wrapped lines break between words.
+    _SPACES = re.compile(r" +")
 
     def _html(self, parts):
         out = []
-        for text, key in parts:
-            t = html.escape(text).replace(" ", "&nbsp;")
+        for n, (text, key) in enumerate(parts):
+            t = self._SPACES.sub(
+                lambda m: "&nbsp;" * len(m.group()) if n == 0 and m.start() == 0
+                else "&nbsp;" * (len(m.group()) - 1) + " ", html.escape(text))
             out.append(f'<span style="color:{self.theme.hex(key)}">{t}</span>' if key else t)
         return "".join(out)
 
@@ -494,6 +522,7 @@ class CommandLineDock(QgsDockWidget):
             cur = QTextCursor(block)
             cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
             cur.insertHtml(self._html(parts))
+            self._scroll_left()
         if self.mode == "overlay":
             self._mask_timer.start(0)
 

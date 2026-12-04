@@ -1,0 +1,4 @@
+- Run the smoke test with `"C:\Program Files\QGIS 4.x\bin\python-qgis.bat" tests\smoke_test.py`, not plain Python.
+- Set `QT_QPA_FONTDIR=C:/Windows/Fonts` before running the smoke test if taking a screenshot.
+- Install for testing with `.\install.ps1`, which links `qgis_command_line/` into the QGIS plugins folder.
+- Keep the format `ALIAS command-id` per line in `default_aliases.txt`, with `;` or `#` starting comments.

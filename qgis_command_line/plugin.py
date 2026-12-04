@@ -104,6 +104,8 @@ class CommandLinePlugin:
             self.status_mirror = None
 
         self.dock.echo_enabled = settings.get("echo_ui_commands")
+        self.dock.scroll_left_on_message = settings.get("log_scroll_left")
+        self.dock.set_log_wrap(settings.get("log_wrap"))
         self.dock.set_mode(settings.get("display_mode"))
 
     def edit_settings(self):

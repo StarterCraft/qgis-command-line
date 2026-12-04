@@ -60,7 +60,7 @@ _RU = {
     "Dialog": "Диалог",
     "Opened: {0}": "Открыто: {0}",
     "running…": "выполняется…",
-    "Command… . for space key suppress. ? searches QGIS. F1 help.":
+    "Type in… . for space key suppress. ? searches QGIS. F1 help.":
         "Команда… . вначале — вставка пробела. ? — поиск QGIS. F1 — справка.",
     "Typing anywhere in the main window goes to the command line. QGIS shortcuts, text fields and dialogs keep their keys.":
         "Набор текста в любом месте главного окна попадает в командную строку. Сочетания клавиш QGIS, текстовые поля и диалоги сохраняют свои клавиши.",
@@ -72,6 +72,8 @@ _RU = {
     "Show notifications in the command line": "Показывать уведомления в командной строке",
     "Show status bar messages in the command line": "Показывать сообщения статус-бара в командной строке",
     "Project opened": "Открыт проект",
+    "Scroll the history back to the left on a new message": "Прокручивать историю к началу строк при новом сообщении",
+    "Wrap long lines in the history": "Переносить длинные строки в истории",
     "Log commands started from menus, toolbars and shortcuts": "Записывать в историю команды, запущенные из меню, панелей и сочетаниями клавиш",
     "HELP_TEXT": (
         "Командная строка QGIS (бета)\n"
