@@ -108,8 +108,19 @@ Command ids:
 | `page:<title>` | any settings page found by the QGIS search, as shown in the list (localized!) |
 | `cli:<name>` | command line meta commands |
 
-The editor sorts aliases by command, in the table and in the file it writes, so all aliases of
-one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship with the plugin
+The alias editor (`ALIASES`):
+
+- **Search** filters by alias, command id or command name, also in the wrong keyboard layout.
+  Under the field it offers what to do next, and `Enter` runs the first offer:
+  - the text is an existing alias → *Change alias X*, which edits its command;
+  - the text could be a new alias → *Create alias X…*;
+  - the best-matching command has no alias yet → *Create an alias for “Command”…*.
+- **Enter or Tab** after typing an alias moves to that row's command cell.
+- **Sort** by command (default), so all aliases of one command (`P`, `PAN`, `ПАН`) sit together,
+  Latin first, or by alias. Clicking a column header switches too. The file is always written
+  sorted by command.
+
+Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship with the plugin
 (`qgis_command_line/default_aliases.txt`); *Reset to defaults* is in the editor.
 
 ## Design decisions

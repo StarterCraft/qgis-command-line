@@ -269,6 +269,68 @@ try:
         body = [l.split() for l in f if l.strip() and not l.startswith((";", "#"))]
     check([tuple(b) for b in body] == sorted([tuple(b) for b in body], key=pair_order), "aliases file sorted by command")
 
+    # --- alias editor: Enter/Tab to the command cell, search with offers, sort ---
+    from qgis.PyQt.QtTest import QTest
+    from qgis.PyQt.QtWidgets import QAbstractItemView
+    from qgis_command_line.alias_dialog import alias_order
+    d3 = AliasDialog(plugin.registry, plugin.aliases, plugin.theme, iface.mw)
+    d3.show(); d3.activateWindow(); QTest.qWaitForWindowActive(d3, 2000); app.processEvents()
+    def esc():
+        w = QApplication.focusWidget()
+        if w is not None:
+            QTest.keyClick(w, Qt.Key.Key_Escape); app.processEvents()
+    t = d3.table
+    def editing():
+        return t.state() == QAbstractItemView.State.EditingState
+    for k in (Qt.Key.Key_Return, Qt.Key.Key_Tab):
+        r = d3._new_row("", ""); d3._edit_cell(r, 0); app.processEvents()
+        ed = QApplication.focusWidget()
+        QTest.keyClicks(ed, "qq"); QTest.keyClick(ed, k); app.processEvents()
+        check(t.item(r, 0).text() == "QQ" and t.currentRow() == r and t.currentColumn() == 1 and editing(),
+              "alias + %s moves to the command cell" % ("Enter" if k == Qt.Key.Key_Return else "Tab"))
+        esc()
+        t.removeRow(r)
+    d3.search.setText("zoom in"); app.processEvents()
+    vis = [d3._rows()[r] for r in range(t.rowCount()) if not t.isRowHidden(r)]
+    check(vis and all(c == "mActionZoomIn" for _a, c in vis), "search filters rows: %s" % vis)
+    d3.search.setText("ZI")
+    check(d3.offers()[0][0] == "edit" and d3._rows()[d3.offers()[0][1]][0] == "ZI", "typed alias ZI: offer to change it")
+    d3.search.setText("ЯШ")
+    check(d3.offers() and d3.offers()[0][0] == "edit", "alias in the wrong layout is found too")
+    d3.search.setText("ЯШ"); d3.search.setFocus(); QTest.keyClick(d3.search, Qt.Key.Key_Return); app.processEvents()
+    check(editing() and t.currentColumn() == 1 and t.item(t.currentRow(), 0).text() == "ZI",
+          "Enter in the search runs the offer: edit ZI's command")
+    esc()
+    check(d3.isVisible(), "Enter in the search doesn't close the dialog")
+    d3.search.setText("буф")
+    check(d3._offer_cmd is None or "buffer" in d3._offer_cmd, "no junk command offer for 'буф': %s" % d3._offer_cmd)
+    r = plugin.registry.search("буф")
+    check(all("intersect" not in c.id for _s, c, _a in r), "'буф' doesn't match junk via the ',ea' layout swap")
+    d3.search.setText("NEWAL")
+    check(("create", "NEWAL") in d3.offers(), "new alias: offer to create it: %s" % d3.offers())
+    d3._do_offer_alias(); app.processEvents()
+    check(t.item(t.currentRow(), 0).text() == "NEWAL" and t.currentColumn() == 1 and editing(), "created NEWAL, editing its command")
+    esc()
+    d3.search.setText("refresh")  # matches the id cli:refresh (the title is localized)
+    check(d3._offer_cmd == "cli:refresh", "command without alias: offer to create one: %s" % d3._offer_cmd)
+    d3._do_offer_cmd(); app.processEvents()
+    r = t.currentRow()
+    QTest.keyClicks(QApplication.focusWidget(), "rb"); QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return); app.processEvents()
+    check(t.item(r, 0).text() == "RB" and t.item(r, 1).text() == "cli:refresh", "alias RB created for Rebuild command list")
+    esc()
+    check(("RB", "cli:refresh") in d3.pairs() and all(a and c for a, c in d3.pairs()), "pairs keep complete rows only")
+    d3.search.clear()
+    d3.sort.setCurrentIndex(d3.sort.findData("alias")); app.processEvents()
+    rows = [p for p in d3._rows() if p[0] and p[1]]
+    check(rows == sorted(rows, key=alias_order), "sorted by alias")
+    t.horizontalHeader().sectionClicked.emit(1); app.processEvents()
+    rows = [p for p in d3._rows() if p[0] and p[1]]
+    check(d3.sort.currentData() == "command" and rows == sorted(rows, key=pair_order), "header click sorts by command")
+    if SHOT:
+        d3.search.setText("буф"); app.processEvents()
+        d3.grab().save(SHOT.replace(".png", "_aliases.png"))
+    d3.reject()
+
     # --- (4/5) alias order follows the language of the query ---
     plugin.aliases.assign("VIEW", "mActionZoomIn")
     plugin.aliases.assign("ВИД", "mActionZoomIn")

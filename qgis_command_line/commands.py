@@ -408,7 +408,9 @@ class CommandRegistry:
             return self._recent(limit)
         variants = [query]
         swapped = layout_swap(query)
-        if swapped:
+        # A layout swap that turns letters into punctuation ("буф" -> ",ea") is
+        # not a word typed in the wrong layout; its leftovers would match junk.
+        if swapped and "".join(_WORD.findall(swapped)) == "".join(swapped.split()):
             variants.append(swapped)
 
         best = {}
