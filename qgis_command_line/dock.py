@@ -3,7 +3,7 @@
 import html
 import traceback
 
-from qgis.core import Qgis, QgsMessageLog, QgsSettings
+from qgis.core import Qgis, QgsMessageLog
 from qgis.gui import QgsDockWidget
 from qgis.PyQt.QtCore import QEvent, QRect, QRectF, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QRegion, QTextCursor
@@ -12,6 +12,7 @@ from qgis.PyQt.QtWidgets import (
     QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from .aliases import layout_swap
 from .commands import KIND_LOCATOR, CommandUnavailable
 from .i18n import tr
 from .popup import Suggestion, SuggestionPopup
@@ -209,7 +210,7 @@ class CommandLineDock(QgsDockWidget):
         self.prompt = QLabel(tr("Command:"), row)
         self.prompt.setObjectName("CmdLinePrompt")
         self.input = CommandInput(self, row)
-        self.input.setPlaceholderText(tr("Type a command or alias. / or \\ focuses this line. ? searches QGIS. F1 help."))
+        self.input.setPlaceholderText(tr("Type a command or alias: just start typing anywhere. ? searches QGIS. F1 help."))
         self.status = QLabel(row)
         self.status.setObjectName("CmdLineStatus")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -229,6 +230,10 @@ class CommandLineDock(QgsDockWidget):
         self._mask_timer.timeout.connect(self._update_mask)
         self.log.layout_changed.connect(lambda: self._mask_timer.start(0))
         root.installEventFilter(self)
+        self._history_timer = QTimer(self)
+        self._history_timer.setSingleShot(True)
+        self._history_timer.timeout.connect(self._hide_history)
+        self.toggleViewAction().triggered.connect(self._on_toggle_action)
 
         self.popup = SuggestionPopup(theme, iface.mainWindow())
         self.popup.activated_item.connect(lambda it: self.execute(it.command))
@@ -277,9 +282,10 @@ class CommandLineDock(QgsDockWidget):
             self.root.setParent(canvas)
             canvas.installEventFilter(self)
             self.log.set_overlay(True)
-            self.toggleViewAction().setVisible(False)
             self.hide()
             self.root.show()
+            if not self._has_focus():
+                self._history_timer.start(self.HISTORY_HIDE_MS)
         else:
             canvas.removeEventFilter(self)
             self.log.set_overlay(False)
@@ -289,10 +295,59 @@ class CommandLineDock(QgsDockWidget):
             if self._placeholder is not None:
                 self._placeholder.deleteLater()
                 self._placeholder = None
-            self.toggleViewAction().setVisible(True)
+            self._history_timer.stop()
+            self.log.show()
             self.root.show()
             self.show()
         self.apply_theme()
+
+    def setVisible(self, visible):
+        # In the light mode the panel itself always stays hidden; its toggle
+        # action (View > Panels, the plugin menu, a command) shows/hides the
+        # floating line instead, see _on_toggle_action.
+        if visible and self.mode == "overlay":
+            visible = False
+        super().setVisible(visible)
+
+    def _on_toggle_action(self, _checked=False):
+        if self.mode != "overlay":
+            return
+        if self.root.isVisible():
+            self.hide_popup()
+            self._history_timer.stop()
+            self.root.hide()
+            self.iface.mapCanvas().setFocus()
+        else:
+            self.activate()
+        self.toggleViewAction().setChecked(self.root.isVisible())
+
+    def is_open(self):
+        return self.root.isVisible() if self.mode == "overlay" else self.isVisible()
+
+    # ------------------------------------------------- light mode: history
+    HISTORY_HIDE_MS = 7000
+
+    def _has_focus(self):
+        fw = QApplication.focusWidget()
+        return fw is not None and (fw is self.root or self.root.isAncestorOf(fw))
+
+    def _hide_history(self):
+        """Light mode: the history goes away 7 s after the line loses focus."""
+        if self.mode == "overlay" and not self._has_focus():
+            self.log.hide()
+            self._mask_timer.start(0)
+
+    def _show_history(self):
+        """...and comes back with the focus, or for a while with a new message."""
+        if self.mode != "overlay":
+            return
+        if self.log.isHidden():
+            self.log.show()
+            self._mask_timer.start(0)
+        if self._has_focus():
+            self._history_timer.stop()
+        else:
+            self._history_timer.start(self.HISTORY_HIDE_MS)
 
     def _place_overlay(self):
         canvas = self.iface.mapCanvas()
@@ -314,7 +369,7 @@ class CommandLineDock(QgsDockWidget):
         vp = self.log.viewport()
         origin = vp.mapTo(self.root, vp.rect().topLeft())
         clip = QRect(origin, vp.size())
-        for r in self.log.line_rects():
+        for r in (self.log.line_rects() if self.log.isVisible() else []):
             region = region.united(QRegion(r.translated(origin).intersected(clip)))
         self.root.setMask(region)
 
@@ -349,6 +404,7 @@ class CommandLineDock(QgsDockWidget):
         self.log.appendHtml("".join(out))
         sb = self.log.verticalScrollBar()
         sb.setValue(sb.maximum())
+        self._show_history()
 
     def _remove_last_line(self):
         doc = self.log.document()
@@ -400,16 +456,27 @@ class CommandLineDock(QgsDockWidget):
         self._append([("!  ", "error"), (text, "error")])
 
     def log_command(self, typed, cmd, repeat=False):
-        alias = (typed or "").strip().upper() if typed else ""
+        alias = self._canonical_alias(typed, cmd.id)
         parts = [("» ", "keyword")]
         if repeat:
             parts.append((tr("Repeat") + ": ", "comment"))
-        if alias and self.aliases.lookup(alias) == cmd.id:
+        if alias:
             parts.append((alias.ljust(8), "keyword"))
         parts.append((cmd.title, "fg"))
         if cmd.kind != KIND_LOCATOR:
             parts.append(("   " + cmd.id, "comment"))
         self._append(parts)
+
+    def _canonical_alias(self, typed, cid):
+        """The alias as it is defined, not as it was typed: "ИГА" typed in the
+        wrong keyboard layout is logged as BUF."""
+        typed = (typed or "").strip()
+        if not typed:
+            return ""
+        for variant in (typed, layout_swap(typed)):
+            if variant and self.aliases.target(variant) == cid:
+                return variant.upper()
+        return ""
 
     def clear_log(self):
         self.log.clear()
@@ -438,6 +505,7 @@ class CommandLineDock(QgsDockWidget):
         if self.mode == "overlay":
             self.root.show()
             self.root.raise_()
+            self.toggleViewAction().setChecked(True)
         else:
             if not self.isVisible():
                 self.show()
@@ -447,20 +515,27 @@ class CommandLineDock(QgsDockWidget):
             self.input.setText(text)
             self._on_edited(text)
 
-    def return_focus(self):
-        if not QgsSettings().value("command_line/return_focus", True, type=bool):
+    def keep_focus(self):
+        """After a command the focus stays in the command line, unless the
+        command opened a window of its own (a dialog, the attribute table...)
+        or closed the line."""
+        if not self.is_open() or QApplication.activeModalWidget() is not None:
             return
-        fw = QApplication.focusWidget()
-        if fw is None or fw is self.input:
-            self.iface.mapCanvas().setFocus()
+        aw = QApplication.activeWindow()
+        if aw is not None and aw not in (self.iface.mainWindow(), self.root.window()):
+            return
+        self.input.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def on_focus_in(self):
         self.registry.ensure_fresh()
         self._update_emphasis()
+        self._show_history()
 
     def on_focus_out(self):
         QTimer.singleShot(0, self._maybe_hide_popup)
         self._update_emphasis()
+        if self.mode == "overlay":
+            QTimer.singleShot(0, self._show_history)  # (re)starts the 7 s countdown
 
     def _maybe_hide_popup(self):
         if not self.input.hasFocus():
@@ -640,14 +715,18 @@ class CommandLineDock(QgsDockWidget):
         finally:
             self._executing = False
         self.command_executed.emit(cmd.id)
-        QTimer.singleShot(0, self.return_focus)
+        QTimer.singleShot(0, self.keep_focus)
 
     def cancel_current(self):
         state, name = self._activity
         if state == "tool":
+            # cancel the running tool; the focus stays here, as after any command
             self._append([("*", "error"), (tr("Cancelled"), "error"), ("*  " + name, "comment")])
             self.iface.actionPan().trigger()
-        self.iface.mapCanvas().setFocus()
+            self.input.setFocus()
+        else:
+            # nothing to cancel: Esc is the keyboard way out, to the map
+            self.iface.mapCanvas().setFocus()
 
     def run_meta(self, cid):
         cmd = self.registry.get(cid)

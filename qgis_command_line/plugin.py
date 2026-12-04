@@ -3,7 +3,7 @@
 import os
 
 from qgis.PyQt.QtCore import Qt, QUrl
-from qgis.PyQt.QtGui import QDesktopServices, QIcon, QKeySequence
+from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QMenu
 
 from .alias_dialog import AliasDialog
@@ -14,7 +14,7 @@ from .dock import CommandLineDock
 from .i18n import tr
 from . import settings
 from .integration import (
-    ActivityTracker, FocusKeys, MessageBarInterceptor, StatusBarTakeover, StatusMessageMirror,
+    ActivityTracker, MessageBarInterceptor, StatusBarTakeover, StatusMessageMirror, TypeToFocus,
 )
 from .settings import SettingsDialog
 from .locator_bridge import LocatorBridge
@@ -45,10 +45,10 @@ class CommandLinePlugin:
         iface.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.dock)
 
         self.tracker = ActivityTracker(iface, self.dock, mw)
-        self.focus_keys = FocusKeys(iface, self.dock, mw)
+        self.type_to_focus = TypeToFocus(iface, self.dock, mw)
         self.takeover = StatusBarTakeover(iface, mw)
 
-        # Menu-only action; the actual keys are FocusKeys (several, configurable).
+        # Menu-only action: there are no focus keys, typing anywhere goes to the line.
         self.focus_action = QAction(self.icon, tr("Focus command line"), mw)
         self.focus_action.setObjectName("mActionFocusCommandLine")
         self.focus_action.triggered.connect(lambda: self.dock.activate())
@@ -86,12 +86,6 @@ class CommandLinePlugin:
             self.takeover.apply()
         else:
             self.takeover.restore()
-        keys = settings.focus_keys()
-        if not takeover:  # QGIS keeps Ctrl+K for its own search bar
-            keys = [k for k in keys if QKeySequence(k) != QKeySequence("Ctrl+K")]
-        self.focus_keys.set_keys(keys)
-        if keys:
-            self.focus_action.setText(f"{tr('Focus command line')}	{keys[0]}")
 
         if settings.get("intercept_messages") and self.messages is None:
             self.messages = MessageBarInterceptor(self.iface, self.dock, self.iface.mainWindow())
@@ -150,7 +144,7 @@ class CommandLinePlugin:
                 part.shutdown()
         self.messages = self.status_mirror = None
         self.takeover.restore()
-        self.focus_keys.shutdown()
+        self.type_to_focus.shutdown()
         self.tracker.shutdown()
         self.locator.shutdown()
         self.iface.pluginMenu().removeAction(self.menu.menuAction())

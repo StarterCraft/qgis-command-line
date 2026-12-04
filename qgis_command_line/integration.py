@@ -1,13 +1,12 @@
-"""Glue with the QGIS main window: current-command tracking, focus keys,
+"""Glue with the QGIS main window: current-command tracking, type-to-focus,
 status-bar takeover, message bar / status message interception."""
 
 import re
-import sys
 import html as _html
 
 from qgis.PyQt.QtCore import QEvent, QObject, Qt, QTimer
-from qgis.PyQt.QtGui import QKeySequence
-from qgis.PyQt.QtWidgets import QApplication, QLineEdit, QProgressBar, QSizePolicy, QWidget
+from qgis.PyQt.QtGui import QKeyEvent, QKeySequence
+from qgis.PyQt.QtWidgets import QAbstractItemView, QApplication, QLineEdit, QProgressBar, QSizePolicy, QWidget
 
 from .commands import clean_text, split_camel
 from .compat import QShortcut
@@ -86,101 +85,105 @@ class ActivityTracker(QObject):
 
 
 # ---------------------------------------------------------------------------
-# focus keys
+# typing anywhere goes to the command line
 # ---------------------------------------------------------------------------
-# Physical keys, layout-independent: on the Russian layout the '/' key types '.'.
-if sys.platform.startswith("win"):
-    _SCANCODES = {"/": {0x35, 0x135, 0xE035}, "\\": {0x2B, 0x56}}
-elif sys.platform.startswith("linux"):
-    _SCANCODES = {"/": {61, 106}, "\\": {51, 94}}  # xkb keycodes
-else:
-    _SCANCODES = {}
-
-_BLOCKING_MODS = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier
+_TEXT_INPUT_CLASSES = ("QLineEdit", "QTextEdit", "QPlainTextEdit", "QAbstractSpinBox", "QComboBox",
+                       "QKeySequenceEdit", "QsciScintillaBase")
 
 
-class FocusKeys(QObject):
-    """Every configured key sequence focuses the command line.
+def is_text_input(w):
+    """Widgets that take typed text themselves. Uses QObject.inherits() (C++
+    class names), because sip doesn't resolve every QGIS subclass."""
+    if w is None:
+        return False
+    if any(w.inherits(c) for c in _TEXT_INPUT_CLASSES):
+        return True
+    if w.inherits("QAbstractItemView"):
+        # an editable attribute table starts editing on any key: leave it alone
+        try:
+            return bool(w.editTriggers() & QAbstractItemView.EditTrigger.AnyKeyPressed)
+        except Exception:
+            return False
+    if w.inherits("QGraphicsView"):  # the map canvas
+        return False
+    return w.testAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled)
 
-    * Each sequence becomes a QShortcut on the main window. Qt itself lets text
-      fields (line edits, the Python console, spin boxes, cell editors) keep
-      printable keys, so '/' still types '/' wherever text is being edited.
-    * Single-character keys ('/' and '\\') are additionally recognised by their
-      physical key on the map canvas and the layer tree, so they work in any
-      keyboard layout.
+
+class TypeToFocus(QObject):
+    """Typing text anywhere in the main window moves the focus to the command
+    line, with the typed character.
+
+    * Shortcuts win. Qt matches shortcuts before it delivers a KeyPress, so a
+      QGIS shortcut on a single letter runs as usual and never reaches us.
+    * Text fields keep their keys (line edits, the Python console, spin boxes,
+      combo boxes, an editable attribute table…), and so do dialogs and menus:
+      only the main window and its floating panels are watched.
+    * Only text: no Ctrl/Alt/Meta (AltGr, i.e. Ctrl+Alt with text, is text).
+      Space is left to QGIS, which pans the map while it's held.
+    * While Advanced Digitizing is on, the map keeps its letter keys (D, A, X, Y…).
     """
 
     def __init__(self, iface, dock, parent=None):
         super().__init__(parent)
         self.iface = iface
         self.dock = dock
-        self.shortcuts = []
-        self.physical = set()
-        self.targets = []
-        canvas = iface.mapCanvas()
-        candidates = [canvas, canvas.viewport()]
-        try:
-            ltv = iface.layerTreeView()
-            if ltv is not None:
-                candidates.append(ltv)
-        except Exception:
-            pass
-        for t in candidates:
-            t.installEventFilter(self)
-            self.targets.append(t)
+        self.enabled = True
+        QApplication.instance().installEventFilter(self)
 
-    def set_keys(self, sequences):
-        for sc in self.shortcuts:
-            sc.setEnabled(False)
-            sc.setParent(None)
-            sc.deleteLater()
-        self.shortcuts = []
-        self.physical = set()
-        mw = self.iface.mainWindow()
-        for s in sequences:
-            s = s.strip()
-            if not s:
-                continue
-            seq = QKeySequence(s)
-            if seq.isEmpty():
-                continue
-            sc = QShortcut(seq, mw)
-            sc.setContext(Qt.ShortcutContext.WindowShortcut)
-            sc.activated.connect(lambda: self.dock.activate())
-            sc.activatedAmbiguously.connect(lambda: self.dock.activate())
-            self.shortcuts.append(sc)
-            if s in _SCANCODES:
-                self.physical.add(s)
-
-    def _is_focus_key(self, ev):
-        if ev.modifiers() & _BLOCKING_MODS:
-            return False
+    @staticmethod
+    def _is_text(ev):
         txt = ev.text()
-        if txt and txt in self.physical:
+        if not txt or not txt.isprintable() or txt.isspace():
+            return False
+        mods = ev.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+        if mods & Qt.KeyboardModifier.MetaModifier:
+            return False
+        return not (ctrl or alt) or (ctrl and alt)  # AltGr types text
+
+    def _in_main_window(self, w):
+        mw = self.iface.mainWindow()
+        win = w.window()
+        if win is mw:
             return True
-        code = ev.nativeScanCode()
-        return any(code in _SCANCODES[k] for k in self.physical)
+        return win.inherits("QDockWidget") and win.parentWidget() is mw  # floating panel
+
+    def _cad_active(self):
+        try:
+            cad = self.iface.cadDockWidget()
+            return cad is not None and cad.cadEnabled()
+        except Exception:
+            return False
 
     def eventFilter(self, obj, ev):
-        t = ev.type()
-        if t not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+        if not self.enabled or ev.type() != QEvent.Type.KeyPress or not self.dock.is_open():
+            return False  # a closed command line stays closed
+        fw = QApplication.focusWidget()
+        target = fw if fw is not None else self.iface.mainWindow()
+        if obj is not target or not isinstance(obj, QWidget):
+            return False  # act once, on the first delivery
+        if not self._is_text(ev) or is_text_input(fw):
             return False
-        if not self._is_focus_key(ev):
+        if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
             return False
-        if t == QEvent.Type.ShortcutOverride:
-            ev.accept()  # deliver as KeyPress to us, no shortcut / type-ahead
-            return True
-        if not ev.isAutoRepeat():
-            self.dock.activate()
+        if not self._in_main_window(obj):
+            return False
+        if obj.inherits("QGraphicsView") or (obj.parentWidget() is not None and obj.parentWidget().inherits("QGraphicsView")):
+            if self._cad_active():
+                return False
+        self.dock.activate()
+        if not self.dock.input.hasFocus():
+            return False
+        QApplication.sendEvent(self.dock.input, QKeyEvent(QEvent.Type.KeyPress, ev.key(), ev.modifiers(), ev.text()))
         return True
 
     def shutdown(self):
-        self.set_keys([])
-        for t in self.targets:
-            try:
-                t.removeEventFilter(self)
-            except Exception:
-                pass
+        self.enabled = False
+        try:
+            QApplication.instance().removeEventFilter(self)
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +316,7 @@ class StatusMessageMirror(QObject):
         self.dock = dock
         self.edit = None
         self.spacer = None
-        self.progress = None
+        self.growers = []  # [(widget, (max width, stretch, alignment, size policy))]
         sb = iface.statusBarIface()
         if sb is None:
             return
@@ -328,11 +331,24 @@ class StatusMessageMirror(QObject):
         self._fill_gap()
         self._changed(self.edit.text())
 
+    def _progress_widgets(self):
+        """The progress bar (rendering, algorithms) and the background task
+        indicator (project and layer loading, tasks), whose fixed 210 px looked
+        squeezed next to the spacer."""
+        out = []
+        pb = self.sb.findChild(QProgressBar, "mProgressBar")
+        if pb is not None:
+            out.append(pb)
+        for w in self.sb.findChildren(QWidget, "", Qt.FindChildOption.FindDirectChildrenOnly):
+            if w.metaObject().className() == "QgsTaskManagerStatusBarWidget":
+                out.append(w)
+        return out
+
     def _fill_gap(self):
         """The message field had all the stretch. Without it the remaining widgets
         spread over the whole bar, so an empty spacer takes its place (coordinates,
-        scale etc. stay on the right) and the progress bar, normally capped at
-        100 px, grows over that gap while something is running."""
+        scale etc. stay on the right) and the progress indicators grow over that
+        gap while something is running."""
         lay = self.sb.layout()
         if lay is None or not hasattr(lay, "insertWidget"):
             return
@@ -341,18 +357,19 @@ class StatusMessageMirror(QObject):
         self.spacer.setObjectName("CmdLineStatusSpacer")
         self.spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lay.insertWidget(idx + 1 if idx >= 0 else 0, self.spacer, 1)
-        self.progress = self.sb.findChild(QProgressBar, "mProgressBar")
-        if self.progress is not None:
-            pidx = lay.indexOf(self.progress)
-            if pidx < 0:
-                self.progress = None
-                return
-            self._progress_state = (self.progress.maximumWidth(), lay.stretch(pidx), lay.itemAt(pidx).alignment())
-            self.progress.setMaximumWidth(16777215)
-            lay.setStretch(pidx, self.PROGRESS_STRETCH)
+        for w in self._progress_widgets():
+            i = lay.indexOf(w)
+            if i < 0:
+                continue
+            self.growers.append((w, (w.maximumWidth(), lay.stretch(i), lay.itemAt(i).alignment(), w.sizePolicy())))
+            w.setMaximumWidth(16777215)
+            sp = QSizePolicy(w.sizePolicy())
+            sp.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
+            w.setSizePolicy(sp)
+            lay.setStretch(i, self.PROGRESS_STRETCH)
             # QgsStatusBar adds widgets with an alignment, and an aligned layout
             # item never grows past its size hint, whatever the stretch.
-            lay.setAlignment(self.progress, Qt.AlignmentFlag(0))
+            lay.setAlignment(w, Qt.AlignmentFlag(0))
 
     def _changed(self, text):
         self.dock.set_status(text)
@@ -362,20 +379,23 @@ class StatusMessageMirror(QObject):
             return
         try:
             self.edit.textChanged.disconnect(self._changed)
+            lay = self.sb.layout()
             if self.spacer is not None:
-                self.sb.layout().removeWidget(self.spacer)
+                lay.removeWidget(self.spacer)
                 self.spacer.setParent(None)
                 self.spacer.deleteLater()
                 self.spacer = None
-            if self.progress is not None:
-                maxw, stretch, align = self._progress_state
-                self.progress.setMaximumWidth(maxw)
-                lay = self.sb.layout()
-                pidx = lay.indexOf(self.progress)
-                if pidx >= 0:
-                    lay.setStretch(pidx, stretch)
-                    lay.setAlignment(self.progress, align)
-                self.progress = None
+            for w, (maxw, stretch, align, policy) in self.growers:
+                try:
+                    w.setMaximumWidth(maxw)
+                    w.setSizePolicy(policy)
+                    i = lay.indexOf(w)
+                    if i >= 0:
+                        lay.setStretch(i, stretch)
+                        lay.setAlignment(w, align)
+                except RuntimeError:
+                    pass
+            self.growers = []
             if self.was_visible:
                 self.edit.show()
         except RuntimeError:

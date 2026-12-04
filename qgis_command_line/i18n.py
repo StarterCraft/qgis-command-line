@@ -35,7 +35,6 @@ _RU = {
     "Show command line": "Показать командную строку",
     "Focus command line": "Перейти в командную строку",
     "Hide search bar from status bar": "Убрать строку поиска из статус-бара",
-    "Return focus to map after command": "Возвращать фокус на карту после команды",
     "Help": "Справка",
     "Edit command aliases": "Редактировать псевдонимы команд",
     "Show command line help": "Справка по командной строке",
@@ -51,19 +50,21 @@ _RU = {
     "no results": "ничего не найдено",
     "Dialog": "Диалог",
     "Opened: {0}": "Открыто: {0}",
-    "Type a command or alias. / or \\ focuses this line. ? searches QGIS. F1 help.":
-        "Введите команду или псевдоним. / или \\ — фокус сюда. ? — поиск QGIS. F1 — справка.",
+    "Type a command or alias: just start typing anywhere. ? searches QGIS. F1 help.":
+        "Введите команду или псевдоним: можно просто начать печатать где угодно. ? — поиск QGIS. F1 — справка.",
+    "Typing anywhere in the main window goes to the command line. QGIS shortcuts, text fields and dialogs keep their keys.":
+        "Набор текста в любом месте главного окна попадает в командную строку. Сочетания клавиш QGIS, текстовые поля и диалоги сохраняют свои клавиши.",
     "Settings…": "Настройки…",
     "Command Line Settings": "Настройки командной строки",
-    "Keys that focus the command line": "Клавиши перехода в командную строку",
     "Panel (classic)": "Панель (классическая)",
     "Over the map (light)": "Поверх карты (лёгкая)",
     "Display": "Отображение",
     "Show notifications in the command line": "Показывать уведомления в командной строке",
     "Show status bar messages in the command line": "Показывать сообщения статус-бара в командной строке",
     "HELP_TEXT": (
-        "Командная строка QGIS (альфа)\n"
-        "  / \\ Ctrl+K   перейти в строку отовсюду (клавиши — в настройках)\n"
+        "Командная строка QGIS (бета)\n"
+        "  просто печатайте — набор в главном окне попадает сюда\n"
+        "               (сочетания клавиш QGIS, текстовые поля и диалоги — в приоритете)\n"
         "  Enter        выполнить: точный псевдоним или выбранную подсказку\n"
         "  Пробел       то же, что Enter (в поиске «?» — обычный пробел)\n"
         "  Enter/Пробел на пустой строке — повторить последнюю команду\n"
@@ -71,7 +72,7 @@ _RU = {
         "  ↑ ↓          подсказки / история ввода\n"
         "  Tab          подставить псевдоним выбранной подсказки\n"
         "  F2           назначить псевдоним выбранной подсказке\n"
-        "  Esc          закрыть подсказки → очистить → прервать текущую команду\n"
+        "  Esc          закрыть подсказки → очистить → прервать текущую команду → на карту\n"
         "  ?текст       поиск по локатору QGIS (слои, объекты, закладки, ?go, ?= …)\n"
         "  ALIASES      редактор псевдонимов, HELP — эта справка, CLS — очистить\n"
         "  Цвет названия: действие QGIS · алгоритм · страница настроек · команда строки · поиск QGIS"
@@ -80,8 +81,9 @@ _RU = {
 
 _EN = {
     "HELP_TEXT": (
-        "QGIS Command Line (alpha)\n"
-        "  / \\ Ctrl+K   focus this line from anywhere (keys in Settings)\n"
+        "QGIS Command Line (beta)\n"
+        "  just type — typing in the main window lands here\n"
+        "               (QGIS shortcuts, text fields and dialogs come first)\n"
         "  Enter        run: exact alias or the highlighted suggestion\n"
         "  Space        same as Enter (in the '?' search: a plain space)\n"
         "  Enter/Space on empty input — repeat the last command\n"
@@ -89,7 +91,7 @@ _EN = {
         "  Up Down      suggestions / input history\n"
         "  Tab          complete the alias of the highlighted suggestion\n"
         "  F2           assign an alias to the highlighted suggestion\n"
-        "  Esc          close suggestions → clear → cancel current command\n"
+        "  Esc          close suggestions → clear → cancel current command → to the map\n"
         "  ?text        search the QGIS locator (layers, features, bookmarks, ?go, ?= …)\n"
         "  ALIASES      alias editor, HELP — this text, CLS — clear the log\n"
         "  Title colour: QGIS action · algorithm · settings page · command line · QGIS search"

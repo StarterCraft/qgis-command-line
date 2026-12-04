@@ -1,4 +1,4 @@
-# QGIS Command Line (alpha)
+# QGIS Command Line (beta)
 
 An experimental rethink of the QGIS search bar: a **CAD-style command line**.
 The search bar leaves the status bar and becomes a dockable, code-styled panel
@@ -25,7 +25,10 @@ Two display modes (*Plugins ▸ Command Line ▸ Settings…*):
   has a solid box. Each history line gets a background only behind its text, like subtitles, and
   older lines are more transparent. While the line is hovered or focused, all lines become nearly
   opaque. The mouse wheel scrolls the history over the lines, and everywhere else (beside and
-  between the lines) clicks, drags and the wheel reach the map.
+  between the lines) clicks, drags and the wheel reach the map. The history disappears 7 s after
+  the line loses focus and comes back with the focus; a new message shows it for another 7 s.
+  *View ▸ Panels ▸ Command Line* (or that command typed into the line) hides and shows the
+  floating line, as it does the panel.
 
 History fills bottom-up in both modes: the newest line is always next to the input.
 
@@ -45,20 +48,23 @@ Then enable **Command Line** in *Plugins ▸ Manage and Install Plugins ▸ Inst
 
 | Key | Action |
 |---|---|
-| `/` `\` `Ctrl+K` | focus the command line from anywhere in the main window. The keys are configurable in Settings; you can set several |
+| just type | typing anywhere in the main window (map, layer tree, panels) moves the focus to the line, with the typed character. QGIS shortcuts win: a single-letter shortcut runs as usual. Text fields, dialogs and menus keep their keys; Space and Ctrl/Alt combinations are not text. A closed line stays closed |
 | `Enter` / `Space` | run the exact alias, or the highlighted suggestion. Space is Enter, like in CAD; only in the `?` search does it type a space |
 | `Enter` / `Space` on empty input | repeat the last command |
 | `↑` `↓` `PgUp` `PgDn` | move through suggestions; `↑` on empty input shows recent commands |
 | `Tab` | complete the highlighted suggestion's alias |
 | `F2` | assign an alias to the highlighted suggestion (also on right-click) |
-| `Esc` | close suggestions → clear input → cancel the running map tool (back to Pan) |
+| `Esc` | close suggestions → clear input → cancel the running map tool (back to Pan) → move the focus to the map |
 | `F1` | help |
 | `?text` | QGIS locator search: layers, features, bookmarks, `?go 55.7 37.6`, `?= 2*pi` … |
 
 Meta commands: `ALIASES` (alias editor), `HELP`, `CLS`. Everything else is in
 *Plugins ▸ Command Line*.
 
-Typing in the wrong keyboard layout is forgiven: `ИГА` is understood as `BUF`. Since Space runs the
+After a command the focus stays in the line, unless the command opened a window of its own.
+
+Typing in the wrong keyboard layout is forgiven: `ИГА` is understood as `BUF`, and the history
+shows `BUF`, not what was typed. Since Space runs the
 command, spaces and punctuation in names are optional: `временныйслой`, `.временный слой` and
 `временный слой` all find *Создать временный слой*.
 
@@ -75,8 +81,8 @@ go into the command-line log with a glyph (`i ✔ ⚠ ✖`) and no longer pop up
 that carry their own widgets (progress bars, buttons) stay in the message bar. Status-bar texts
 ("Rendering map…", "Running algorithm…") appear at the right of the input row. Coordinates,
 scale, rotation, CRS and the progress bar stay in the status bar. A spacer takes the place of the
-hidden message field, so they stay on the right, and the progress bar stretches over the freed
-space while something runs. Identical consecutive log lines
+hidden message field, so they stay on the right. The progress bar and the background task
+indicator (project and layer loading) stretch over the freed space while something runs. Identical consecutive log lines
 are grouped as `line  ×N`. Every interception can be switched off in Settings.
 
 ## Aliases
@@ -106,7 +112,7 @@ The editor sorts aliases by command, in the table and in the file it writes, so 
 one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship with the plugin
 (`qgis_command_line/default_aliases.txt`); *Reset to defaults* is in the editor.
 
-## Design decisions (alpha)
+## Design decisions
 
 1. **Own command registry and the QGIS locator, side by side.** Commands need stable ids for
    aliases and synchronous, instant ranking, so the plugin keeps its own registry built from:
@@ -124,9 +130,8 @@ one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use
    `QgsMapCanvas.mapToolSet`, and modal dialogs from `QApplication.activeModalWidget()`. Processing
    dialogs are non-modal, so they never show up there, as specified. Pan counts as "idle".
    Tool changes made from toolbars are also echoed into the log, like AutoCAD does.
-5. **CAD ergonomics.** Space = Enter, empty Enter repeats, Esc cancels down to Pan,
-   focus goes back to the map after a command (so the tool gets keyboard input), and MRU plus
-   frequency boost the ranking.
+5. **CAD ergonomics.** Space = Enter, empty Enter repeats, Esc cancels down to Pan, the focus
+   stays in the line after a command, and MRU plus frequency boost the ranking.
 6. **Looks like a code editor.** Font and all colors are taken from QGIS' *Code Editor* color
    scheme (`QgsCodeEditor.color()`), so the line matches the Python console and follows the
    light/dark theme. Suggestions are drawn as aligned mono columns: `kind  alias  title  context  id`.
@@ -143,9 +148,13 @@ one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use
 9. **Locator safety.** `?` runs a private `QgsLocator` filled with *clones* of the app's filters.
    It never blocks on cancel, because a Python filter running in a worker thread needs the GIL,
    and it copies `QgsLocatorResult` signal arguments, which are temporaries.
-10. **Focus keys.** Each key is a window-wide `QShortcut`, so Qt still lets text fields type `/`
-    and `\` normally. On the map canvas and the layer tree, `/` and `\` are also matched by
-    physical key (scancode), so they work in the Russian layout too.
+10. **Type to focus.** An application-wide event filter looks at `KeyPress` only. Qt matches
+    shortcuts *before* it delivers a `KeyPress`, so a QGIS shortcut on a single letter wins with
+    no extra code. Text inputs are recognised with `QObject.inherits()` (C++ class names, since sip
+    doesn't resolve every QGIS class). An attribute table that starts editing on any key counts as
+    a text input. While Advanced Digitizing is on, the map keeps its letter keys. The earlier
+    configurable focus keys (`/`, `\`, `Ctrl+K`) are gone. The locator's `Ctrl+K` stays disabled
+    while its widget is hidden.
 11. **Status text is transient, notifications are history.** A status message is shown in a label,
     not appended to the log. Rendering alone would otherwise flood the log. Notifications are events,
     so they go to the log.
@@ -158,7 +167,11 @@ one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use
 
 ## Known limitations / ideas
 
-- In text fields (Python console, attribute table editors), `/` and `\` type characters. Use `Ctrl+K` there.
+- From a text field (Python console, a search box) the line can only be reached with the mouse or
+  *Plugins ▸ Command Line ▸ Focus command line*.
+- QGIS 4.2 ships single-letter shortcuts `S` (snapping), `T` (tracing) and `R` (stream
+  digitizing). On the map they win, so commands starting with these letters must be started
+  from inside the line, or the shortcuts unbound in *Settings ▸ Keyboard Shortcuts*.
 - QGIS itself drops identical message-bar pushes in the same event-loop tick, so these never reach the `×N` grouping.
 - If the dock is floated as its own window, the suggestion list is clipped to that window.
 - Plugin actions without an objectName get path-based ids, which change if the plugin renames its menu.
@@ -171,7 +184,7 @@ one command (`P`, `PAN`, `ПАН`) sit together, Latin first. Edit the file, use
 & "C:\Program Files\QGIS 4.2.3\bin\python-qgis.bat" tests\smoke_test.py shot.png
 ```
 
-This runs the plugin in an offscreen `QgsApplication` with a fake `iface`. About 60 checks cover the registry, ranking, alias ordering by script, focus keys (`/` `\`
-and custom ones), Space on an arrow selection, the current-command badge, the status bar
-takeover, message bar and status interception, grouping, overlay mode, `?` locator mode, the
+This runs the plugin in an offscreen `QgsApplication` with a fake `iface`. About 95 checks cover the registry, ranking, alias ordering by script, type-to-focus
+(shortcut priority, text fields, closed line), Space = Enter, the current-command badge, the status bar
+takeover, message bar and status interception, grouping, overlay mode (mask, wheel, history auto-hide, toggle), `?` locator mode, the
 alias editor, and unload.
