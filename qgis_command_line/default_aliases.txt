@@ -1,0 +1,183 @@
+; QGIS Command Line — aliases (in the spirit of acad.pgp)
+;
+; Format:   ALIAS   command-id        (a comma instead of spaces works too)
+; Lines starting with ; or # are comments. Aliases are case-insensitive.
+; Several aliases may point to the same command.
+;
+; Command ids:
+;   mAction…              QGIS action (object name of a menu/toolbar action)
+;   provider:algorithm    Processing algorithm, e.g. native:buffer
+;   options:<page>        Options dialog page, e.g. options:mOptionsPageDigitizing
+;   project:<page>        Project properties page, e.g. project:mProjOptsCRS
+;   page:<title>          any settings page found by the QGIS search (as shown in the list)
+;   cli:<name>            command line meta commands (cli:aliases, cli:help, cli:cls)
+;
+; Edit this file or use the ALIASES command. F2 in the suggestion list assigns an alias.
+
+; --- view / navigation --------------------------------------------------
+P       mActionPan
+ПАН     mActionPan
+ZI      mActionZoomIn
+ПРИБ    mActionZoomIn
+ZO      mActionZoomOut
+ОТД     mActionZoomOut
+ZE      mActionZoomFullExtent
+ВСЁ     mActionZoomFullExtent
+ВСЕ     mActionZoomFullExtent
+ZL      mActionZoomToLayers
+СЛОЙ    mActionZoomToLayers
+ZS      mActionZoomToSelected
+КВЫД    mActionZoomToSelected
+ZP      mActionZoomLast
+НАЗАД   mActionZoomLast
+ZN      mActionZoomNext
+ВПЕРЁД  mActionZoomNext
+PS      mActionPanToSelected
+RE      mActionDraw
+ОБН     mActionDraw
+FS      mActionToggleFullScreen
+
+; --- inquiry --------------------------------------------------------------
+ID      mActionIdentify
+ИНФО    mActionIdentify
+DI      mActionMeasure
+ДЛ      mActionMeasure
+AA      mActionMeasureArea
+ПЛ      mActionMeasureArea
+ANG     mActionMeasureAngle
+УГОЛ    mActionMeasureAngle
+TIP     mActionMapTips
+
+; --- selection ------------------------------------------------------------
+SEL     mActionSelectFeatures
+ВЫД     mActionSelectFeatures
+SP      mActionSelectPolygon
+SF      mActionSelectFreehand
+SR      mActionSelectRadius
+SE      mActionSelectByExpression
+ВЫДВЫР  mActionSelectByExpression
+SA      mActionSelectAll
+ВЫДВСЁ  mActionSelectAll
+DS      mActionDeselectAll
+СНЯТЬ   mActionDeselectAll
+
+; --- editing --------------------------------------------------------------
+ED      mActionToggleEditing
+РЕД     mActionToggleEditing
+SV      mActionSaveLayerEdits
+СОХР    mActionSaveLayerEdits
+L       mActionAddFeature
+PL      mActionAddFeature
+ОБЪ     mActionAddFeature
+ЛИН     mActionAddFeature
+M       mActionMoveFeature
+ПЕР     mActionMoveFeature
+CP      mActionMoveFeatureCopy
+КОП     mActionMoveFeatureCopy
+RO      mActionRotateFeature
+ПОВ     mActionRotateFeature
+SC      mActionScaleFeature
+МАСШ    mActionScaleFeature
+O       mActionOffsetCurve
+СМЕЩ    mActionOffsetCurve
+TR      mActionTrimExtendFeature
+ОБР     mActionTrimExtendFeature
+SPL     mActionSplitFeatures
+РАЗР    mActionSplitFeatures
+J       mActionMergeFeatures
+ОБЪЕД   mActionMergeFeatures
+V       mActionVertexTool
+ВЕРШ    mActionVertexTool
+RS      mActionReshapeFeatures
+ФОРМА   mActionReshapeFeatures
+SIMP    mActionSimplifyFeature
+УПР     mActionSimplifyFeature
+RING    mActionAddRing
+E       mActionDeleteSelected
+DEL     mActionDeleteSelected
+УД      mActionDeleteSelected
+U       mActionUndo
+ОТМ     mActionUndo
+REDO    mActionRedo
+ВЕРН    mActionRedo
+CC      mActionCopyFeatures
+PA      mActionPasteFeatures
+X       mActionCutFeatures
+
+; --- data / layers --------------------------------------------------------
+AT      mActionOpenTable
+ТАБЛ    mActionOpenTable
+FC      mActionOpenFieldCalc
+КАЛЬК   mActionOpenFieldCalc
+LP      mActionLayerProperties
+СВОЙ    mActionLayerProperties
+DSM     mActionDataSourceManager
+ИСТ     mActionDataSourceManager
+NL      mActionNewGeoPackageLayer
+DUP     mActionDuplicateLayer
+LBL     mActionLabeling
+ПОДП    mActionLabeling
+
+; --- project / application -----------------------------------------------
+NEW     mActionNewProject
+НОВ     mActionNewProject
+OPEN    mActionOpenProject
+ОТКР    mActionOpenProject
+QS      mActionSaveProject
+СОХРП   mActionSaveProject
+PP      project:mProjOptsGeneral
+ПРОЕКТ  project:mProjOptsGeneral
+PCRS    project:mProjOptsCRS
+OP      mActionOptions
+ПАР     mActionOptions
+OPD     options:mOptionsPageDigitizing
+OPM     options:mOptionsPageMapTools
+OPC     options:mOptionsPageCRS
+STY     mActionStyleManager
+СТИЛИ   mActionStyleManager
+LAY     mActionNewPrintLayout
+МАКЕТ   mActionNewPrintLayout
+LM      mActionShowLayoutManager
+PLUG    mActionShowPluginManager
+МОДУЛИ  mActionShowPluginManager
+KEYS    mActionKeyboardShortcuts
+PY      mActionShowPythonDialog
+КОНС    mActionShowPythonDialog
+BM      mActionShowBookmarks
+ЗАКЛ    mActionShowBookmarks
+NBM     mActionNewBookmark
+
+; --- processing -----------------------------------------------------------
+TB      toolboxAction
+ИНСТР   toolboxAction
+MOD     modelerAction
+BUF     native:buffer
+БУФ     native:buffer
+CLIP    native:clip
+ОБРЕЗ   native:clip
+DIS     native:dissolve
+РАСТВ   native:dissolve
+INT     native:intersection
+ПЕРЕС   native:intersection
+UNI     native:union
+ОБЪЕДС  native:union
+DIFF    native:difference
+РАЗН    native:difference
+CEN     native:centroids
+ЦЕНТР   native:centroids
+FIX     native:fixgeometries
+ИСПР    native:fixgeometries
+REP     native:reprojectlayer
+ПЕРЕПР  native:reprojectlayer
+MRG     native:mergevectorlayers
+СЛИТЬ   native:mergevectorlayers
+EXP     native:explodelines
+VOR     native:voronoipolygons
+
+; --- command line itself ------------------------------------------------
+ALIASES cli:aliases
+ПСЕВД   cli:aliases
+HELP    cli:help
+СПР     cli:help
+CLS     cli:cls
+ОЧ      cli:cls
