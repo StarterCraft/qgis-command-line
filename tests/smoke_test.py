@@ -163,6 +163,13 @@ try:
     key(Qt.Key.Key_Escape, target=inp)
     check(iface.canvas.hasFocus(), "Esc with nothing to cancel goes to the map")
 
+    # Esc with text typed and suggestions open: one press cancels the tool
+    iface.canvas.setMapTool(iface.zoom_tool); app.processEvents()
+    inp.setFocus(); inp.setText("bu"); dock._on_edited("bu"); dock.refresh(); app.processEvents()
+    key(Qt.Key.Key_Escape, target=inp)
+    check(iface.canvas.mapTool() is iface.pan_tool and inp.text() == "" and not dock.popup.isVisible()
+          and inp.hasFocus(), "one Esc with text and suggestions cancels the tool at once")
+
     # repeat last with Enter on empty
     inp.setFocus(); app.processEvents()
     key(Qt.Key.Key_Return, target=inp)

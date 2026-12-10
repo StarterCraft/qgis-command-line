@@ -54,7 +54,7 @@ Then enable **Command Line** in *Plugins ▸ Manage and Install Plugins ▸ Inst
 | `↑` `↓` `PgUp` `PgDn` | move through suggestions; `↑` on empty input shows recent commands |
 | `Tab` | complete the highlighted suggestion's alias |
 | `F2` | assign an alias to the highlighted suggestion (also on right-click) |
-| `Esc` | close suggestions → clear input → cancel the running map tool (back to Pan) → move the focus to the map |
+| `Esc` | cancel the running map tool at once (back to Pan), even with text typed or suggestions open; with no tool running: close suggestions → clear input → move the focus to the map |
 | `F1` | help |
 | `?text` | QGIS locator search: layers, features, bookmarks, `?go 55.7 37.6`, `?= 2*pi` … |
 

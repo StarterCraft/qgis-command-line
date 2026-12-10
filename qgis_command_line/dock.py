@@ -727,7 +727,13 @@ class CommandLineDock(QgsDockWidget):
             self.submit()
             return True
         if key == Qt.Key.Key_Escape:
-            if popup_on:
+            if self._activity[0] == "tool":
+                # as in CAD: one Esc interrupts the running command at once,
+                # whatever is typed or suggested
+                self.hide_popup()
+                self.input.clear()
+                self.cancel_current()
+            elif popup_on:
                 self.hide_popup()
             elif text:
                 self.input.clear()
