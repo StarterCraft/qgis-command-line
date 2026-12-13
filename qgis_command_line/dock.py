@@ -886,9 +886,12 @@ class CommandLineDock(QgsDockWidget):
     def _popup_menu(self, item, global_pos):
         m = QMenu(self)
         if item.command.kind != KIND_LOCATOR:
-            m.addAction(tr("Assign alias… (F2)")).triggered.connect(lambda: self.assign_alias(item.command))
-            m.addAction(tr("Copy command id")).triggered.connect(
-                lambda: QGuiApplication.clipboard().setText(item.command.id))
+            a = m.addAction(tr("Assign alias… (F2)"))
+            a.setObjectName("mActionCommandLineAssignAlias")
+            a.triggered.connect(lambda: self.assign_alias(item.command))
+            c = m.addAction(tr("Copy command id"))
+            c.setObjectName("mActionCommandLineCopyId")
+            c.triggered.connect(lambda: QGuiApplication.clipboard().setText(item.command.id))
         if not m.isEmpty():
             m.exec(global_pos)
 
