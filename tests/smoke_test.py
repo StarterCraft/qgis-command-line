@@ -211,6 +211,48 @@ try:
     new = dock.log.toPlainText().splitlines()[before - 1:]
     check(sum("Zoom In" in l for l in new) == 1, "toolbar map tool echoed once, not twice: %s" % new)
     iface.canvas.setMapTool(iface.pan_tool); app.processEvents()
+    # Processing's menu copy of an algorithm is echoed as the algorithm
+    from qgis.PyQt.QtWidgets import QToolButton
+    vec = iface.mw.menuBar().addMenu("Vector")
+    buf_copy = QAction("Buffer…", iface.mw); buf_copy.setObjectName("mProcessingUserMenu_native:buffer")
+    vec.addAction(buf_copy)
+    # a tool button that switches between tools (its tools are its actions)
+    shapes_tb = QToolBar("Shape Digitizing", iface.mw); iface.mw.addToolBar(shapes_tb)
+    shapes = QToolButton(shapes_tb)
+    circle = QAction("Circle by Radius", iface.mw); circle.setObjectName("mActionCircleProbe")
+    arc = QAction("Arc by Radius", iface.mw)  # no object name
+    shapes.addActions([circle, arc]); shapes.setDefaultAction(circle)
+    shapes_tb.addWidget(shapes)
+    # QGIS Studio Themes' ribbon: its stand-ins are not commands of their own
+    ribbon = QToolBar("Ribbon", iface.mw); ribbon.setObjectName("studioRibbonHost"); iface.mw.addToolBar(ribbon)
+    ribbon_btn = QToolButton(ribbon); ribbon_btn.setDefaultAction(QAction("Ribbon Stand-in", ribbon))
+    ribbon.addWidget(ribbon_btn)
+    # ...but its own copies of algorithms, on a button or in a drop-down, are echoed
+    from qgis.PyQt.QtCore import QObject
+    ribbon_owner = QObject()  # the ribbon's actions are not the main window's children
+    ribbon_buf = QAction("Buffer…", ribbon_owner); ribbon_buf.setObjectName("mProcessingUserMenu_native:buffer")
+    ribbon_alg_btn = QToolButton(ribbon); ribbon_alg_btn.setDefaultAction(ribbon_buf)
+    ribbon.addWidget(ribbon_alg_btn)
+    ribbon_clip = QAction("Clip…", ribbon_owner); ribbon_clip.setObjectName("mProcessingUserMenu_native:clip")
+    ribbon_menu = QMenu(iface.mw); ribbon_menu.addAction(ribbon_clip)
+    ribbon_menu.addAction(QAction("Ribbon Stand-in", ribbon_menu))
+    ribbon_btn.setMenu(ribbon_menu)
+    plugin.registry.rebuild()
+    check(plugin.registry.get("mProcessingUserMenu_native:buffer") is None, "Processing menu copy is not listed")
+    check(plugin.registry.get("mActionCircleProbe") is not None, "tool button's default tool is listed")
+    check(plugin.registry.get("act:Shape Digitizing/Arc by Radius") is not None, "tool button's other tool is listed")
+    check(not any(c.title == "Ribbon Stand-in" for c in plugin.registry.all()), "ribbon stand-ins are not listed")
+    buf_copy.trigger(); app.processEvents()
+    last = dock.log.toPlainText().splitlines()[-1]
+    check("Buffer" in last and "BUF" in last, "Processing menu copy echoed as the algorithm: %r" % last)
+    for a, title in ((ribbon_buf, "Buffer"), (ribbon_clip, "Clip")):
+        dock.clear_log()
+        a.trigger(); app.processEvents()
+        last = dock.log.toPlainText().splitlines()[-1]
+        check(title in last, "ribbon's own algorithm action echoed: %r" % last)
+    arc.trigger(); app.processEvents()
+    last = dock.log.toPlainText().splitlines()[-1]
+    check("Arc by Radius" in last, "tool button's tool echoed: %r" % last)
     # opening a project is reported whatever opened it
     import tempfile
     from qgis.core import QgsProject

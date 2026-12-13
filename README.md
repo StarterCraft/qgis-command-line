@@ -89,6 +89,8 @@ are grouped as `line  ×N`. Every interception can be switched off in Settings.
 into the log as `» Zoom Full   ZE`, with its alias as a hint, as in CAD. A command run from the
 line is logged once, not echoed again. Opening a project is reported however it was opened
 (recent list, `Ctrl+O`, a dropped `.qgs`): `» Project opened: Irkutsk   D:/…/Irkutsk.qgs`.
+Processing algorithms in the Vector and Raster menus are echoed as the algorithm, with its alias
+(`» Buffer   BUF`), and so are commands clicked on the ribbon of QGIS Studio Themes.
 Things that are not `QAction`s are not reported: double-clicking an algorithm in the Processing
 toolbox, dropping a layer on the map, the Browser panel. Switch it off in Settings.
 
@@ -136,7 +138,8 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
 
 1. **Own command registry and the QGIS locator, side by side.** Commands need stable ids for
    aliases and synchronous, instant ranking, so the plugin keeps its own registry built from:
-   menu bar actions (with the menu path as context), toolbar actions and drop-downs,
+   menu bar actions (with the menu path as context), toolbar actions and drop-downs
+   (including the tools of buttons that switch between tools, such as shape digitizing),
    `QgsShortcutsManager` actions, and Processing algorithms. Everything that isn't a command
    (layers, features, bookmarks, coordinates, calculator) stays with the QGIS locator, reached
    with the `?` prefix. That way the existing locator ecosystem (including plugin filters) keeps working.
@@ -195,6 +198,9 @@ Edit the file, use `ALIASES`, or press `F2` on a suggestion. ~90 defaults ship w
 - QGIS itself drops identical message-bar pushes in the same event-loop tick, so these never reach the `×N` grouping.
 - If the dock is floated as its own window, the suggestion list is clipped to that window.
 - Plugin actions without an objectName get path-based ids, which change if the plugin renames its menu.
+- The ribbon of QGIS Studio Themes builds its tabs and drop-downs lazily. An algorithm placed there
+  that is in none of QGIS's own menus is echoed only once the command list has been rebuilt after
+  its button appeared (on the next use of the line).
 - No argument prompts (by design). An idea for later: "transparent" commands and a per-tool prompt
   line (for example, showing the Advanced Digitizing state).
 

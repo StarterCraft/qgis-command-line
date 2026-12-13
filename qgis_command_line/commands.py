@@ -29,6 +29,13 @@ KIND_PAGE = "set"
 KIND_META = "cli"
 KIND_LOCATOR = "loc"
 
+# Toolbars made of other toolbars' commands, skipped when collecting: QGIS
+# Studio Themes' ribbon shows QGIS's own actions (collected from their hidden
+# toolbars and menus, so a click on the ribbon is echoed as theirs) next to
+# stand-ins of its own that would only list them twice. Only its own copies of
+# Processing algorithms are collected, to be echoed as the algorithm.
+FOREIGN_TOOLBARS = {"studioRibbonHost"}
+
 
 # ---------------------------------------------------------------------------
 # text helpers
@@ -208,7 +215,10 @@ class CommandRegistry:
         self._built_at = 0.0
         self._dirty = True
         self._page_filter = None  # -> clone of QGIS' "optionpages" locator filter
-        self.listeners = []  # callables(commands) run after each rebuild
+        self.listeners = []  # callables(commands, echo_only) run after each rebuild
+        # [(QAction, command id)]: actions that run a listed command without
+        # being one (Processing's menu copies of algorithms), echoed as it
+        self.echo_only = []
         reg = QgsApplication.processingRegistry()
         for sig in ("providerAdded", "providerRemoved", "algorithmsLoaded"):
             if hasattr(reg, sig):
@@ -224,6 +234,7 @@ class CommandRegistry:
 
     def rebuild(self):
         cmds = {}
+        self._echo_only = []
         for c in self._collect_actions():
             cmds.setdefault(c.id, c)
         for c in self._collect_algorithms():
@@ -233,11 +244,12 @@ class CommandRegistry:
         for c in self.meta_commands():
             cmds[c.id] = c
         self._commands = cmds
+        self.echo_only = [(a, cid) for a, cid in self._echo_only if cid in cmds]
         self._built_at = time.time()
         self._dirty = False
         for fn in list(self.listeners):
             try:
-                fn(list(cmds.values()))
+                fn(list(cmds.values()), self.echo_only)
             except Exception:
                 pass
         return len(cmds)
@@ -248,23 +260,26 @@ class CommandRegistry:
         out = []
         used_ids = set()
 
-        def add(action, path):
+        def add(action, path, copies_only=False):
             if action is None or id(action) in seen:
                 return
             if action.isSeparator() or isinstance(action, QWidgetAction):
                 return
             sub = action.menu()
             if sub is not None:
-                walk_menu(sub, path + [clean_text(action.text())])
+                walk_menu(sub, path + [clean_text(action.text())], copies_only)
                 return
             title = clean_text(action.text())
-            if not title:
+            name = action.objectName()
+            if not title or (copies_only and not name.startswith("mProcessingUserMenu_")):
                 return
             seen.add(id(action))
             keep.append(action)
-            name = action.objectName()
             if name.startswith("mProcessingUserMenu_"):
-                return  # Processing's menu copy of an algorithm: the algorithm itself is listed
+                # Processing's menu copy of an algorithm: the algorithm itself
+                # is listed, the copy only reports that it ran
+                self._echo_only.append((action, name[len("mProcessingUserMenu_"):]))
+                return
             cid = name if name and not name.startswith("qt_") else "act:" + "/".join(path + [title])
             if cid in used_ids:
                 return
@@ -276,25 +291,34 @@ class CommandRegistry:
                 enabled=action.isEnabled, payload=action,
             ))
 
-        def walk_menu(menu, path):
+        def walk_menu(menu, path, copies_only=False):
             if id(menu) in seen or len(path) > 6:
                 return
             seen.add(id(menu))
             keep.append(menu)
             for a in menu.actions():
-                add(a, path)
+                add(a, path, copies_only)
 
         mw = self.iface.mainWindow()
         for top in mw.menuBar().actions():
             if top.menu() is not None:
                 walk_menu(top.menu(), [clean_text(top.text())])
+        foreign = []
         for tb in mw.findChildren(QToolBar):
+            if tb.objectName() in FOREIGN_TOOLBARS:
+                foreign.append(tb)
+                continue
             tbname = clean_text(tb.windowTitle())
             for a in tb.actions():
                 if isinstance(a, QWidgetAction):
                     continue
                 add(a, [tbname])
-            for btn in tb.findChildren(QToolButton):  # drop-down tool buttons (select tools etc.)
+            # tool buttons that switch between tools (select, measure, shape
+            # digitizing…): their tools are the button's actions or its menu
+            for btn in tb.findChildren(QToolButton):
+                add(btn.defaultAction(), [tbname])
+                for a in btn.actions():
+                    add(a, [tbname])
                 if btn.menu() is not None:
                     walk_menu(btn.menu(), [tbname])
         try:
@@ -302,6 +326,14 @@ class CommandRegistry:
                 add(a, [])
         except Exception:
             pass
+        # last: they share menus with QGIS's own buttons, which must be walked
+        # in full first
+        for tb in foreign:
+            for btn in tb.findChildren(QToolButton):
+                for a in [btn.defaultAction()] + btn.actions():
+                    add(a, [], copies_only=True)
+                if btn.menu() is not None:
+                    walk_menu(btn.menu(), [], copies_only=True)
         return out
 
     def _collect_algorithms(self):

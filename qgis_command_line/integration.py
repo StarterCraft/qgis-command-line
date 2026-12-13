@@ -103,6 +103,10 @@ class ActionEcho(QObject):
     (recent list, Ctrl+O, a dropped file): QGIS rebuilds the recent projects
     menu while loading, deleting the action before its `triggered` reaches us.
 
+    Processing's menu copies of algorithms (the Vector and Raster menus, the
+    ribbon of QGIS Studio Themes) are echoed as the algorithm they run, and
+    so are the tools of QGIS's tool buttons that switch between tools.
+
     Not covered: other things that are not QActions (double-clicking an
     algorithm in the Processing toolbox, dropping a layer on the map, the
     browser panel)."""
@@ -120,10 +124,12 @@ class ActionEcho(QObject):
         p = self.project
         self.dock.echo_event(tr("Project opened"), p.baseName() or p.title(), p.fileName())
 
-    def hook(self, commands):
-        for c in commands:
-            a = c.payload
-            if c.kind != KIND_ACTION or a is None or id(a) in self.hooked:
+    def hook(self, commands, echo_only=()):
+        by_id = {c.id: c for c in commands}
+        pairs = [(c.payload, c) for c in commands if c.kind == KIND_ACTION]
+        pairs += [(a, by_id[cid]) for a, cid in echo_only]
+        for a, c in pairs:
+            if a is None or id(a) in self.hooked:
                 continue
             slot = partial(self._fired, c.id, c.title)
             try:
