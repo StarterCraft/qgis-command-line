@@ -495,7 +495,8 @@ class CommandLineDock(QgsDockWidget):
 
     # A command runs in the GUI thread and may freeze QGIS for long: before it
     # starts, its line is written with "running…" and painted at once; when it
-    # returns, that line becomes the ordinary command line.
+    # returns, or opens a dialog and waits for the user in it, that line becomes
+    # the ordinary command line.
     def _begin_running(self, parts):
         grouping = (self._last_plain, self._repeat)
         running = list(parts) + [("   " + tr("running…"), "comment")]
@@ -819,8 +820,16 @@ class CommandLineDock(QgsDockWidget):
         # say so first (see _begin_running). `busy` (wait cursor, taskbar) is
         # held here: it outlives the dock if the command unloads the plugin.
         running = self._begin_running(parts)
+        finished = False
+
+        def finish_line():
+            nonlocal finished
+            if not finished:
+                finished = True
+                self._finish_running(running, parts)
+
         busy = self.busy
-        busy.begin()
+        busy.begin(on_wait=finish_line)
         try:
             cmd.run()
         except CommandUnavailable:
@@ -836,7 +845,7 @@ class CommandLineDock(QgsDockWidget):
         # the dock is then already deleted, and must not be touched any more.
         if sip.isdeleted(self):
             return
-        self._finish_running(running, parts)
+        finish_line()
         self._executing = False
         self.command_executed.emit(cmd.id)
         QTimer.singleShot(0, self.keep_focus)

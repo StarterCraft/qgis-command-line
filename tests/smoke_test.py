@@ -695,6 +695,34 @@ try:
     check(seen.get("after_busy") is True, "busy state back when the dialog closes and the command goes on")
     check(QApplication.overrideCursor() is None, "no wait cursor left after a modal command")
 
+    # a Processing algorithm dialog is not modal, but exec() blocks its caller
+    def algorithm_dialog():
+        from qgis.PyQt.QtCore import QEventLoop
+        dlg = QDialog(iface.mw); loop = QEventLoop()
+        def look(k):
+            seen[k] = (dock.busy.shown, QApplication.overrideCursor(), dock.busy._taskbar._busy,
+                       any(running in l for l in last_lines(2)))
+        def inside():
+            look("alg")
+            dock.execute(Command("test:meanwhile", "Meanwhile", KIND_META, lambda: look("alg_inner")))
+            look("alg_after_inner")
+            loop.quit()
+        QTimer.singleShot(dock.busy.POLL_MS + 100, inside)
+        dlg.show(); loop.exec(); dlg.close()
+        dock.busy._sync()
+        seen["alg_closed"] = dock.busy.shown
+    dock.execute(Command("test:alg", "Algorithm dialog", KIND_META, algorithm_dialog))
+    idle = (False, None, False, False)
+    check(seen.get("alg") == idle, "non-modal algorithm dialog: no running state while it is open: %r" % (seen.get("alg"),))
+    inner = seen.get("alg_inner")
+    check(inner and inner[0] and inner[1] is not None and inner[2] and inner[3],
+          "a command run while the dialog is open has its own running state: %r" % (inner,))
+    check(seen.get("alg_after_inner") == idle, "and none is left after it: %r" % (seen.get("alg_after_inner"),))
+    check(seen.get("alg_closed") is True, "busy state back when the dialog closes and the command goes on")
+    ll = last_lines(2)
+    check("Algorithm dialog" in ll[0] and "Meanwhile" in ll[1], "each command logged once, in order: %r" % ll)
+    check(QApplication.overrideCursor() is None and not dock.busy.active, "nothing left after the algorithm dialog")
+
     def nested():
         dock.execute(Command("test:inner", "Inner", KIND_META, lambda: None))
         seen["nested_busy"] = dock.busy.shown

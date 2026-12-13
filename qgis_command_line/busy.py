@@ -9,10 +9,13 @@ animated. The command line writes a "running…" line before the command starts
 * on Windows, the busy (indeterminate) progress on the QGIS taskbar button:
   Explorer draws and animates it, so it keeps moving while QGIS is frozen.
 
-A command that opens a modal dialog also does not return until the dialog is
-closed, but then the event loop runs (inside the dialog): both are put away
-while a modal window is up and come back if the command goes on working after
-it was closed.
+A command that opens a dialog may also not return until the dialog is closed,
+but then it is waiting for the user, not working: an event loop of its own runs
+inside the command. That is true of modal dialogs and of Processing algorithm
+dialogs, which are not modal but still block their caller (exec()). Both
+signals are put away meanwhile and come back if the command goes on working
+afterwards. A command that only pumps events (processEvents) starts no event
+loop and still counts as working.
 
 The indicator does not belong to the dock: a command may unload the plugin
 (and delete the dock) while it runs, and the cursor and the taskbar must
@@ -21,7 +24,7 @@ still be restored afterwards.
 
 import sys
 
-from qgis.PyQt.QtCore import QObject, Qt, QTimer
+from qgis.PyQt.QtCore import QObject, Qt, QThread, QTimer
 from qgis.PyQt.QtWidgets import QApplication
 
 
@@ -30,7 +33,7 @@ class BusyIndicator(QObject):
 
     def __init__(self, main_window):
         super().__init__()  # no parent: it must outlive the dock, see above
-        self._depth = 0
+        self._commands = []  # running commands, innermost last: [loop level, on_wait]
         self._shown = False
         self._taskbar = WinTaskbar(main_window)
         self._timer = QTimer(self)
@@ -39,26 +42,31 @@ class BusyIndicator(QObject):
 
     @property
     def active(self):
-        return self._depth > 0
+        return bool(self._commands)
 
     @property
     def shown(self):
         return self._shown
 
-    def begin(self):
-        self._depth += 1
-        if self._depth > 1:  # a command running a command: one indicator
-            return
-        QApplication.instance().focusChanged.connect(self._on_focus)
-        self._timer.start()
-        self._apply(QApplication.activeModalWidget() is None)
+    def begin(self, on_wait=None):
+        """on_wait is called once if the command turns out to wait for the
+        user in an event loop of its own (an open dialog)."""
+        self._commands.append([self._loop_level(), on_wait])
+        if len(self._commands) == 1:  # a command running a command: one indicator
+            QApplication.instance().focusChanged.connect(self._on_focus)
+            self._timer.start()
+        self._sync()
 
     def end(self):
-        if self._depth == 0:
+        if not self._commands:
             return
-        self._depth -= 1
-        if self._depth:
-            return
+        self._commands.pop()
+        if self._commands:
+            self._sync()  # the outer command may be waiting in its dialog
+        else:
+            self._stop()
+
+    def _stop(self):
         self._timer.stop()
         try:
             QApplication.instance().focusChanged.disconnect(self._on_focus)
@@ -67,18 +75,30 @@ class BusyIndicator(QObject):
         self._apply(False)
 
     def shutdown(self):
-        while self._depth:
-            self.end()
+        if self._commands:
+            self._commands.clear()
+            self._stop()
         self._taskbar.release()
 
     # ------------------------------------------------------------------
     def _on_focus(self, _old, _now):
-        # a modal dialog takes the focus when it opens and gives it back
+        # a dialog takes the focus when it opens and gives it back
         self._sync()
 
     def _sync(self):
-        if self._depth:
-            self._apply(QApplication.activeModalWidget() is None)
+        if not self._commands:
+            return
+        command = self._commands[-1]
+        level, on_wait = command
+        waiting = self._loop_level() > level
+        self._apply(not waiting and QApplication.activeModalWidget() is None)
+        if waiting and on_wait is not None:
+            command[1] = None
+            on_wait()
+
+    @staticmethod
+    def _loop_level():
+        return QThread.currentThread().loopLevel()
 
     def _apply(self, show):
         if show == self._shown:
