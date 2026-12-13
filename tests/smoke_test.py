@@ -287,6 +287,14 @@ try:
     plugin.aliases.assign("ZZ", "mActionZoomIn")
     from qgis_command_line.aliases import AliasStore
     check(AliasStore().target("zz") == "mActionZoomIn", "alias saved to file and reloaded")
+    # act: ids are menu paths and may contain spaces
+    spaced = "act:Plugins/Command Line/Settings"
+    plugin.aliases.assign("ZSP", spaced)
+    check(AliasStore().target("zsp") == spaced, "alias of a command id with spaces survives a reload")
+    plugin.aliases.remove("ZSP")
+    from qgis_command_line.aliases import parse
+    check(parse("; c d\n  a ,  x:B c  \r\nBUF\tnative:buffer\n\nONLY\n") == [("A", "x:B c"), ("BUF", "native:buffer")],
+          "alias lines parsed: separators, trailing space, comments")
 
     # popup painting (offscreen grab exercises the delegate)
     inp.setFocus(); inp.setText("zoom"); dock.refresh()

@@ -31,7 +31,8 @@ def user_file():
     return os.path.join(folder, "aliases.txt")
 
 
-_LINE = re.compile(r"^\s*([^\s,;#]+)\s*[,\s]\s*\*?(\S+)\s*$")
+# The id runs to the end of the line: act: and page: ids contain menu texts with spaces.
+_LINE = re.compile(r"^\s*([^\s,;#]+)\s*[,\s]\s*\*?(\S.*?)\s*$")
 
 
 def parse(text):
