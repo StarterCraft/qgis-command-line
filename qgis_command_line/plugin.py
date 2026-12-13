@@ -57,6 +57,8 @@ class CommandLinePlugin:
         # Plugins ▸ Command Line menu
         self.menu = QMenu(tr("Command Line"), mw)
         self.menu.setIcon(self.icon)
+        # the menu's own name: ribbon editors list a submenu's commands only if it has one
+        self.menu.setObjectName("mCommandLineMenu")
         self.menu.menuAction().setObjectName("mActionCommandLineMenu")
         tva = self.dock.toggleViewAction()
         tva.setObjectName("mActionToggleCommandLine")

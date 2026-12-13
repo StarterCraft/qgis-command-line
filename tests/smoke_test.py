@@ -594,6 +594,7 @@ try:
     check(dock.log.isVisible() and not dock._history_timer.isActive(), "focus back: history back")
     check(all(x.objectName() for x in plugin.menu.actions() if not x.isSeparator()),
           "every plugin menu action has an object name")
+    check(plugin.menu.objectName() == "mCommandLineMenu", "the plugin menu itself has an object name")
     # the panel toggle (View > Panels, a command) closes and reopens the floating line
     tva = dock.toggleViewAction()
     tva.trigger(); app.processEvents()
