@@ -3,10 +3,28 @@ name=Command Line
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 description=CAD-style command line panel: run any QGIS command, Processing algorithm or settings page by alias or by name.
-version=0.2.0-beta
+version=0.3.0-beta
 author=Vladislav Golubev
 email=
 about=A re-think of the QGIS search bar as a CAD-style command line (beta). The search bar leaves the status bar and becomes a code-styled panel, docked or floating lightly over the map. Type an alias (BUF, ZE, L, M…) or part of a command's name; aliases are user-editable (acad.pgp-like text file). The panel shows the command currently running (active map tool or modal dialog). Just start typing anywhere in the main window (QGIS shortcuts and text fields keep their keys); ?text searches the QGIS locator (layers, features, bookmarks…).
+changelog=
+    0.3.0-beta
+    - Commands started from menus, toolbars and shortcuts are echoed into the history with their alias as a hint (can be switched off); opening a project is reported however it was opened
+    - Processing menu copies of algorithms and tools of switching tool buttons (select, measure, shape digitizing) are echoed; the switching tools are listed as commands
+    - Running state: a blocking command's line shows "running…" with a wait cursor and, on Windows, busy progress on the taskbar button; not shown while an algorithm dialog is open
+    - Esc cancels the running map tool at once, even with text typed or suggestions open
+    - A leading "." makes Space type a space, to search titles with spaces
+    - History: scrolls back to the left on a new message; optional wrapping of long lines
+    - Alias editor: search by alias, command id or name with offers to create or change aliases; commands without an alias shown as rows; sort by command or alias; Enter/Tab move to the command cell
+    - Aliases accept command ids with spaces (they were dropped on load and save before)
+    - Every plugin action and the plugin menu have object names, so aliases and ribbon editors can use them
+    0.2.0-beta
+    - Typing anywhere in the main window moves the focus to the command line; QGIS shortcuts, text fields and dialogs keep their keys
+    - Light mode: the panel toggle shows and hides the floating line; history hides 7 s after focus loss
+    - Status bar: the background task indicator no longer looks squeezed
+    - History logs the real alias for input typed in the wrong keyboard layout
+    0.1.0-alpha
+    - First version: CAD-style command line panel with aliases, settings, overlay mode, Russian aliases
 tracker=
 repository=
 homepage=
